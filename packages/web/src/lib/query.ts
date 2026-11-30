@@ -27,6 +27,7 @@ import {
   seedGithubCommentRead,
 } from "./github-comment-views";
 import { queueGithubWrite } from "./github-writes";
+import { loadStoredReviewOrder, saveStoredReviewOrder } from "./review-order-store";
 import { trpc } from "./trpc";
 
 // Create a dedicated IndexedDB store for query cache
@@ -663,13 +664,18 @@ export function toggleReviewedFile(scope: string, file: FileDiffMetadata): void 
  * Get the review order for a PR
  */
 export function getReviewOrder(prUrl: string): string[] | null {
-  return queryClient.getQueryData<string[]>(queryKeys.local.reviewOrder(prUrl)) ?? null;
+  return (
+    loadStoredReviewOrder(prUrl) ??
+    queryClient.getQueryData<string[]>(queryKeys.local.reviewOrder(prUrl)) ??
+    null
+  );
 }
 
 /**
  * Set the review order for a PR
  */
 export function setReviewOrder(prUrl: string, order: string[]): void {
+  saveStoredReviewOrder(prUrl, order);
   queryClient.setQueryData(queryKeys.local.reviewOrder(prUrl), order);
 }
 

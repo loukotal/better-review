@@ -9,7 +9,7 @@ import {
   type ReviewOrderObservation,
 } from "./automatic-review-order";
 
-const appliedKey = "better-review:applied-review-orders";
+const appliedKey = "better-review:applied-review-orders:v2";
 const order: AvailableReviewOrder = {
   prUrl: "pr/1",
   sessionId: "session",

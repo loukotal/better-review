@@ -3,7 +3,9 @@ import type { ReviewSnapshot } from "@better-review/shared";
 import { parseReviewTokens } from "../utils/parseReviewTokens";
 
 export const AUTO_ORDER_PREFERENCE_KEY = "better-review:automatic-review-order";
-const APPLIED_KEY = "better-review:applied-review-orders";
+// v2: v1 marked orders consumed while their displayed order expired with the 24-hour query
+// cache, so those PRs fell back to patch order for good. Dropping v1 re-applies them once.
+export const APPLIED_KEY = "better-review:applied-review-orders:v2";
 type StorageAccess = Pick<Storage, "getItem" | "setItem">;
 
 export function loadAutomaticReviewOrder(storage?: StorageAccess): boolean {

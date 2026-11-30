@@ -16,7 +16,7 @@ async function orderFilesFixture(commit: boolean) {
   const { check, wait, result } = createAssertions(8000);
   const originalFetch = window.fetch;
   localStorage.removeItem(AUTO_ORDER_PREFERENCE_KEY);
-  localStorage.removeItem("better-review:applied-review-orders");
+  localStorage.removeItem("better-review:applied-review-orders:v2");
   localStorage.removeItem("better-review:use-ste100");
   const paths = ["src/caller.ts", "src/model.ts", "src/model.test.ts"];
   const suggested = [paths[1], paths[0], paths[2]];

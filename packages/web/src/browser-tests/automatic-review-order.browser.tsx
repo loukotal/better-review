@@ -41,7 +41,7 @@ export async function testPartialAutomaticOrderCardReflectsDisplayedOrderInBrows
 async function automaticOrderCardFixture(partial: boolean) {
   const { check, wait, result } = createAssertions(5000);
   localStorage.removeItem(AUTO_ORDER_PREFERENCE_KEY);
-  localStorage.removeItem("better-review:applied-review-orders");
+  localStorage.removeItem("better-review:applied-review-orders:v2");
   const suggested = partial ? [paths[2]] : [...paths].reverse();
   const expected = [...suggested, ...paths.filter((path) => !suggested.includes(path))];
   await mountAppFixture({
@@ -93,7 +93,7 @@ async function automaticOrderCardFixture(partial: boolean) {
 export async function testSavedReviewOrderLateHydrationInBrowser() {
   const { check, wait, result } = createAssertions(5000);
   localStorage.removeItem(AUTO_ORDER_PREFERENCE_KEY);
-  localStorage.removeItem("better-review:applied-review-orders");
+  localStorage.removeItem("better-review:applied-review-orders:v2");
   const suggested = [...paths].reverse();
   const manual = [paths[1], paths[0], paths[2]];
   createAutomaticOrderTracker().take(
@@ -182,7 +182,7 @@ async function heldAppOrderFixture(mode: "retained-hydration" | "retained-comple
     release = resolve;
   });
   localStorage.removeItem(AUTO_ORDER_PREFERENCE_KEY);
-  localStorage.removeItem("better-review:applied-review-orders");
+  localStorage.removeItem("better-review:applied-review-orders:v2");
   const visible: string[] = [];
   const observer = new MutationObserver(() => {
     const value = order();
@@ -316,7 +316,7 @@ export async function testInitialSessionFailureInBrowser() {
 export async function testInitialOrderFastNavigationInBrowser() {
   const { check, wait, result } = createAssertions(5000);
   localStorage.setItem(AUTO_ORDER_PREFERENCE_KEY, JSON.stringify({ version: 1, enabled: true }));
-  localStorage.removeItem("better-review:applied-review-orders");
+  localStorage.removeItem("better-review:applied-review-orders:v2");
   let release!: () => void;
   const delayed = new Promise<void>((resolve) => {
     release = resolve;
@@ -395,7 +395,7 @@ async function initialOrderFixture(mode: string) {
       AUTO_ORDER_PREFERENCE_KEY,
       JSON.stringify({ version: 1, enabled: mode !== "off" }),
     );
-  localStorage.removeItem("better-review:applied-review-orders");
+  localStorage.removeItem("better-review:applied-review-orders:v2");
   let release!: () => void;
   const delayed = new Promise<void>((resolve) => {
     release = resolve;
@@ -559,7 +559,7 @@ export async function testAutomaticReviewOrderInBrowser(mode = "existing") {
   let snapshot: ReviewSnapshot =
     mode === "delayed" ? { ...complete, running: true, settlements: [] } : complete;
   localStorage.setItem(AUTO_ORDER_PREFERENCE_KEY, JSON.stringify({ version: 1, enabled: false }));
-  localStorage.removeItem("better-review:applied-review-orders");
+  localStorage.removeItem("better-review:applied-review-orders:v2");
   await mountAppFixture({
     diff: rawDiff,
     reviewSnapshot: () => snapshot,
@@ -744,7 +744,7 @@ export async function testAutomaticReviewOrderReloadInBrowser(phase = "before") 
   };
   if (phase === "before") {
     localStorage.setItem(AUTO_ORDER_PREFERENCE_KEY, JSON.stringify({ version: 1, enabled: true }));
-    localStorage.removeItem("better-review:applied-review-orders");
+    localStorage.removeItem("better-review:applied-review-orders:v2");
   }
   const initialOrders: string[] = [];
   const observer = new MutationObserver(() => {
@@ -795,7 +795,7 @@ export async function testAutomaticReviewOrderPrSwitchInBrowser() {
   const { check, wait, result } = createAssertions(5000);
   const secondUrl = url.replace("/1", "/2");
   localStorage.setItem(AUTO_ORDER_PREFERENCE_KEY, JSON.stringify({ version: 1, enabled: true }));
-  localStorage.removeItem("better-review:applied-review-orders");
+  localStorage.removeItem("better-review:applied-review-orders:v2");
   const ai = [...paths].reverse();
   const stale: ReviewSnapshot = {
     sessionId: "bootstrap",
@@ -850,7 +850,7 @@ export async function testAutomaticReviewOrderPrSwitchInBrowser() {
 export async function testAutomaticReviewOrderSavedScopeInBrowser() {
   const { check, wait, result } = createAssertions(5000);
   localStorage.setItem(AUTO_ORDER_PREFERENCE_KEY, JSON.stringify({ version: 1, enabled: true }));
-  localStorage.removeItem("better-review:applied-review-orders");
+  localStorage.removeItem("better-review:applied-review-orders:v2");
   const ids = ["bootstrap-commit", "bootstrap-unknown", "bootstrap-full"];
   const partial = [paths[2], paths[0]],
     full = [paths[1], paths[2], paths[0]];
@@ -979,7 +979,7 @@ export async function testAutomaticReviewOrderPullLatestInBrowser(mode = "same-h
     ],
   };
   localStorage.setItem(AUTO_ORDER_PREFERENCE_KEY, JSON.stringify({ version: 1, enabled: true }));
-  localStorage.removeItem("better-review:applied-review-orders");
+  localStorage.removeItem("better-review:applied-review-orders:v2");
   await mountAppFixture({
     diff: rawDiff,
     headSha: latest,

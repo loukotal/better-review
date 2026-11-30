@@ -73,7 +73,7 @@ async function liveOrderFixture(automatic: boolean, keepFirst = false) {
   if (automatic) localStorage.removeItem(AUTO_ORDER_PREFERENCE_KEY);
   else
     localStorage.setItem(AUTO_ORDER_PREFERENCE_KEY, JSON.stringify({ version: 1, enabled: false }));
-  localStorage.removeItem("better-review:applied-review-orders");
+  localStorage.removeItem("better-review:applied-review-orders:v2");
   let running = automatic;
   const expected = keepFirst ? [paths[0], paths[3], paths[2], paths[1]] : ai;
   await mountAppFixture({
@@ -147,7 +147,7 @@ async function liveOrderFixture(automatic: boolean, keepFirst = false) {
 export async function testInitialAutomaticOrderPaintedRowsInBrowser() {
   const { check, wait, result } = createAssertions(5000);
   localStorage.removeItem(AUTO_ORDER_PREFERENCE_KEY);
-  localStorage.removeItem("better-review:applied-review-orders");
+  localStorage.removeItem("better-review:applied-review-orders:v2");
   let release!: () => void;
   const held = new Promise<void>((resolve) => {
     release = resolve;
