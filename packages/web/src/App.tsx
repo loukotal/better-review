@@ -60,6 +60,7 @@ import {
   projectGithubComments,
   githubConfirmationState,
   subscribeGithubComments,
+  githubCommentOnHead,
   githubCommentLocation,
   githubLocationInPatch,
   githubThreadForComment,
@@ -389,7 +390,7 @@ const AppContent: Component = () => {
           !location ||
           !file ||
           !githubLocationInPatch(location, file) ||
-          (!!location.expectedHeadSha && location.expectedHeadSha !== diffRevision().headSha)
+          !githubCommentOnHead(comment, location, diffRevision().headSha)
         );
       }) ?? [],
   );

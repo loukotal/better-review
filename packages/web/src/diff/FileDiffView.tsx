@@ -32,6 +32,7 @@ import { CircleIcon } from "../icons/circle-icon";
 import { extractLines, extractTextSelection, type SelectedSource } from "../lib/ask-ai-selection";
 import type { FindingCommentRequest } from "../lib/finding-comment";
 import {
+  githubCommentOnHead,
   githubCommentLocation,
   githubLocationInPatch,
   githubThreadForComment,
@@ -334,7 +335,7 @@ export function FileDiffView(props: FileDiffViewProps) {
         !location ||
         location.path !== props.file.name ||
         !githubLocationInPatch(location, props.file) ||
-        (location.expectedHeadSha && location.expectedHeadSha !== props.commentHeadSha) ||
+        !githubCommentOnHead(comment, location, props.commentHeadSha) ||
         props.commitScope
       )
         continue;

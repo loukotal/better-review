@@ -240,12 +240,10 @@ export function remoteCommentDetails(view: GithubCommentView) {
     createdAt:
       view.confirmed?.createdAt ??
       (typeof raw?.created_at === "string" ? raw.created_at : undefined),
+    // Thread discovery after posting can fail; the next GitHub read still carries the thread.
     threadId:
-      view.confirmed?.kind === "review-comment"
-        ? view.confirmed.threadId
-        : typeof raw?.threadId === "string"
-          ? raw.threadId
-          : undefined,
+      (view.confirmed?.kind === "review-comment" ? view.confirmed.threadId : undefined) ??
+      (typeof raw?.threadId === "string" ? raw.threadId : undefined),
     inReplyToId:
       view.confirmed?.kind === "review-comment"
         ? view.confirmed.inReplyToId
@@ -309,6 +307,19 @@ export function githubCommentLocation(
     }
   }
   return undefined;
+}
+
+/** Whether a review comment belongs on the displayed head. GitHub reports posted comments at the
+ * current head, with no line once outdated; unposted ones only apply to the head they were written on. */
+export function githubCommentOnHead(
+  view: GithubCommentView,
+  location: { expectedHeadSha?: string },
+  headSha: string | null | undefined,
+): boolean {
+  const raw = object(view.raw) ? view.raw : undefined;
+  if (raw) return typeof raw.line === "number";
+  if (view.confirmed?.kind === "review-comment") return view.confirmed.location.line !== null;
+  return !location.expectedHeadSha || location.expectedHeadSha === headSha;
 }
 
 export function githubLocationInPatch(

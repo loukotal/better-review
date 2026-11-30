@@ -3,7 +3,7 @@ import { render } from "solid-js/web";
 
 import type { GithubPrScope, GithubWriteAction } from "@better-review/shared";
 
-import { Button, MessageForm, Textarea } from "../design-system";
+import { Badge, Button, MessageForm, Textarea } from "../design-system";
 import { remoteCommentDetails } from "../lib/github-comment-views";
 import { createGithubEditorDraft } from "../lib/github-editor-draft";
 import type { BrowserGithubOperation } from "../lib/github-outbox";
@@ -148,6 +148,9 @@ export function GithubCommentCard(props: {
           >
             {details().createdAt ? new Date(details().createdAt!).toLocaleDateString() : "GitHub"}
           </a>
+        </Show>
+        <Show when={props.thread?.resolved && details().inReplyToId === undefined}>
+          <Badge data-thread-resolved>Resolved</Badge>
         </Show>
         <Show when={syncState()}>
           {(status) => (
