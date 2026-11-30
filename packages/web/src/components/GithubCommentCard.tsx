@@ -26,6 +26,9 @@ export function GithubCommentCard(props: {
   scope: GithubPrScope;
   operations: BrowserGithubOperation[];
   thread?: GithubThreadView;
+  /** Inside a thread group: no own frame. Replies leave Reply/Resolve to the thread root. */
+  embedded?: boolean;
+  threadActions?: boolean;
 }) {
   const details = createMemo(() => remoteCommentDetails(props.comment));
   const { mode, setMode, saving, setSaving, error, setError } =
@@ -124,7 +127,7 @@ export function GithubCommentCard(props: {
     <article
       data-github-comment-key={props.comment.key}
       data-comment-deleted={props.comment.deleted ? "true" : undefined}
-      class="bg-bg-elevated border border-border p-3"
+      class={props.embedded ? "py-2" : "bg-bg-elevated border border-border p-3"}
     >
       <div data-comment-header class="flex items-center gap-2 mb-1 text-sm">
         <Show when={details().avatar}>
@@ -149,7 +152,9 @@ export function GithubCommentCard(props: {
             {details().createdAt ? new Date(details().createdAt!).toLocaleDateString() : "GitHub"}
           </a>
         </Show>
-        <Show when={props.thread?.resolved && details().inReplyToId === undefined}>
+        <Show
+          when={props.thread?.resolved && !props.embedded && details().inReplyToId === undefined}
+        >
           <Badge data-thread-resolved>Resolved</Badge>
         </Show>
         <Show when={syncState()}>
@@ -261,22 +266,24 @@ export function GithubCommentCard(props: {
           }
         >
           <div class="flex gap-2 mt-2">
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() => {
-                void replyDraft.open({
-                  body: "",
-                  context: {
-                    quotedBody: props.displayBody ?? props.comment.body,
-                    replyLogin: details().login,
-                  },
-                });
-                setMode("reply");
-              }}
-            >
-              Reply
-            </Button>
+            <Show when={props.threadActions !== false}>
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  void replyDraft.open({
+                    body: "",
+                    context: {
+                      quotedBody: props.displayBody ?? props.comment.body,
+                      replyLogin: details().login,
+                    },
+                  });
+                  setMode("reply");
+                }}
+              >
+                Reply
+              </Button>
+            </Show>
             <Show when={details().canEdit}>
               <Button
                 size="sm"
@@ -307,7 +314,7 @@ export function GithubCommentCard(props: {
                 Delete
               </Button>
             </Show>
-            <Show when={props.thread}>
+            <Show when={props.thread && props.threadActions !== false}>
               <Button
                 size="sm"
                 variant="ghost"

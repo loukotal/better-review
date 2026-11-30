@@ -5,8 +5,9 @@ import type { PrDetail } from "@better-review/shared";
 import { Button } from "../design-system";
 import type { projectGithubComments } from "../lib/github-comment-views";
 import {
-  githubCommentLocation,
+  githubDiscussionLocation,
   githubThreadForComment,
+  type GithubDiscussionLocation,
   githubReviewThreadRoot,
   groupGithubReviewComments,
 } from "../lib/github-comment-views";
@@ -18,11 +19,7 @@ import { GithubCommentCard } from "./GithubCommentCard";
 import { GithubSyncStatus, githubSyncState } from "./GithubSyncStatus";
 import { ReviewDecisionBadge } from "./ReviewDecisionBadge";
 
-export type PrDiscussionLocation = NonNullable<ReturnType<typeof githubCommentLocation>> & {
-  /** GitHub's review head. LEFT coordinates still require its immutable comparison revision. */
-  sourceRef?: string;
-  historical: boolean;
-};
+export type PrDiscussionLocation = GithubDiscussionLocation;
 
 export function PrOverview(props: {
   detail?: PrDetail;
@@ -359,30 +356,12 @@ export function PrOverview(props: {
               >
                 {(key) => {
                   const comment = () => reviewComments().find((entry) => entry.key === key)!;
-                  const location = () =>
-                    githubCommentLocation(comment(), props.operations, props.githubView?.comments);
-                  const source = (): PrDiscussionLocation | undefined => {
-                    const target = location();
-                    if (!target) return;
-                    const raw = comment().raw;
-                    const record =
-                      typeof raw === "object" && raw !== null
-                        ? (raw as Record<string, unknown>)
-                        : undefined;
-                    const historical = record?.line === null;
-                    const sha = historical ? record?.original_commit_id : record?.commit_id;
-                    const confirmed = comment().confirmed;
-                    return {
-                      ...target,
-                      historical,
-                      sourceRef:
-                        typeof sha === "string"
-                          ? sha
-                          : confirmed?.kind === "review-comment"
-                            ? confirmed.location.commitSha
-                            : target.expectedHeadSha,
-                    };
-                  };
+                  const source = () =>
+                    githubDiscussionLocation(
+                      comment(),
+                      props.operations,
+                      props.githubView?.comments,
+                    );
                   return (
                     <div class="space-y-1">
                       <Show when={resolution(comment()) === undefined}>

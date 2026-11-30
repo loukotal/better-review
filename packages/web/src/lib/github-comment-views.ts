@@ -396,6 +396,36 @@ export function githubReviewThreadRoot(
   return parent ? githubReviewThreadRoot(parent, comments, operations, seen) : comment;
 }
 
+export type GithubDiscussionLocation = NonNullable<ReturnType<typeof githubCommentLocation>> & {
+  /** GitHub's review head. LEFT coordinates still require its immutable comparison revision. */
+  sourceRef?: string;
+  historical: boolean;
+};
+
+/** Where a review comment was written: GitHub's original commit once its line is outdated. */
+export function githubDiscussionLocation(
+  comment: GithubCommentView,
+  operations: BrowserGithubOperation[],
+  comments: GithubCommentView[] = [],
+): GithubDiscussionLocation | undefined {
+  const target = githubCommentLocation(comment, operations, comments);
+  if (!target) return;
+  const raw = object(comment.raw) ? comment.raw : undefined;
+  const historical = raw?.line === null;
+  const sha = historical ? raw?.original_commit_id : raw?.commit_id;
+  const confirmed = comment.confirmed;
+  return {
+    ...target,
+    historical,
+    sourceRef:
+      typeof sha === "string"
+        ? sha
+        : confirmed?.kind === "review-comment"
+          ? confirmed.location.commitSha
+          : target.expectedHeadSha,
+  };
+}
+
 export function groupGithubReviewComments(
   comments: GithubCommentView[],
   operations: BrowserGithubOperation[],

@@ -26,7 +26,7 @@ import { CommitNavigator } from "./components/CommitNavigator";
 import { CompactTools } from "./components/CompactTools";
 import { DiffStatsBadge } from "./components/DiffStatsBadge";
 import { DiffViewToggle, type DiffViewMode } from "./components/DiffViewToggle";
-import { GithubCommentCard } from "./components/GithubCommentCard";
+import { GithubOutsideThreads } from "./components/GithubOutsideThreads";
 import { InlineFindingComment } from "./components/InlineFindingComment";
 import { InlineSourceView } from "./components/InlineSourceView";
 import { PrChecks } from "./components/PrChecks";
@@ -63,7 +63,6 @@ import {
   githubCommentOnHead,
   githubCommentLocation,
   githubLocationInPatch,
-  githubThreadForComment,
 } from "./lib/github-comment-views";
 import {
   currentGithubActor,
@@ -1733,30 +1732,14 @@ const AppContent: Component = () => {
                     )}
                   </Show>
                   <Show when={!reviewCommentsHidden() && unplacedGithubComments().length}>
-                    <section
-                      aria-label="Review comments outside displayed patch"
-                      class="mb-3 space-y-2"
-                    >
-                      <h3 class="text-sm text-text-muted">
-                        Review comments outside the displayed patch
-                      </h3>
-                      <For each={unplacedGithubComments().map((comment) => comment.key)}>
-                        {(key) => (
-                          <GithubCommentCard
-                            comment={unplacedGithubComments().find(
-                              (comment) => comment.key === key,
-                            )!}
-                            scope={githubPrScope(loadedPrUrl()!)}
-                            operations={outboxOperations()}
-                            thread={githubThreadForComment(
-                              unplacedGithubComments().find((comment) => comment.key === key)!,
-                              githubView()?.threads ?? [],
-                              outboxOperations(),
-                            )}
-                          />
-                        )}
-                      </For>
-                    </section>
+                    <GithubOutsideThreads
+                      comments={unplacedGithubComments()}
+                      allComments={githubView()?.comments ?? []}
+                      threads={githubView()?.threads ?? []}
+                      operations={outboxOperations()}
+                      scope={githubPrScope(loadedPrUrl()!)}
+                      onSource={navigateOverviewSource}
+                    />
                   </Show>
                   <DiffViewer
                     findingComment={findingComment()}
