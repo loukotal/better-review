@@ -129,13 +129,6 @@ function TreeNodeView(props: {
   const isVisible = () => !props.matchingPaths || props.matchingPaths.has(props.node.path);
   const isRead = () => props.readFiles?.has(props.node.file?.name ?? "") ?? false;
 
-  const handleToggleRead = (e: MouseEvent) => {
-    e.stopPropagation();
-    if (props.node.file && props.onToggleRead) {
-      props.onToggleRead(props.node.file.name);
-    }
-  };
-
   return (
     <Show when={isVisible()}>
       <div>
@@ -175,37 +168,43 @@ function TreeNodeView(props: {
             </Show>
           </>
         ) : (
-          <button
-            type="button"
-            onClick={() => props.onFileSelect(props.node.file!.name)}
-            class="w-full flex items-center gap-1.5 px-2 py-0.5 hover:bg-bg-elevated text-left text-xs group transition-colors"
-            style={{ "padding-left": `${props.depth * 10 + 8}px` }}
-            classList={{ "opacity-60": isRead() }}
-          >
-            <FileStatusIndicator type={props.node.file!.type} />
-            <span
-              class="flex-1 truncate font-mono"
-              classList={{
-                "text-text-muted group-hover:text-text": !isRead(),
-                "text-text-faint": isRead(),
-              }}
+          <div class="flex items-stretch hover:bg-bg-elevated group transition-colors">
+            <button
+              type="button"
+              onClick={() => props.onFileSelect(props.node.file!.name)}
+              class="min-w-0 flex-1 flex items-center gap-1.5 px-2 py-0.5 text-left text-xs"
+              style={{ "padding-left": `${props.depth * 10 + 8}px` }}
+              classList={{ "opacity-60": isRead() }}
             >
-              {props.node.name}
-            </span>
-            <DiffStatBadge file={props.node.file!} />
-            <Show when={props.onToggleRead}>
+              <FileStatusIndicator type={props.node.file!.type} />
               <span
-                onClick={handleToggleRead}
-                class="w-4 h-4 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity"
-                classList={{ "!opacity-100": isRead() }}
-                title={isRead() ? "Mark as unread" : "Mark as read"}
+                class="flex-1 truncate font-mono"
+                classList={{
+                  "text-text-muted group-hover:text-text": !isRead(),
+                  "text-text-faint": isRead(),
+                }}
               >
-                <Show when={isRead()} fallback={<CircleIcon size={10} />}>
-                  <CheckIcon size={10} class="text-success" />
-                </Show>
+                {props.node.name}
               </span>
+              <DiffStatBadge file={props.node.file!} />
+            </button>
+            <Show when={props.onToggleRead}>
+              <button
+                type="button"
+                role="checkbox"
+                aria-checked={isRead()}
+                aria-label={`Viewed ${props.node.name}`}
+                onClick={() => props.onToggleRead?.(props.node.file!.name)}
+                class="flex w-7 shrink-0 items-center justify-center text-text-faint opacity-50 hover:text-text hover:opacity-100 group-hover:opacity-100"
+                classList={{ "!opacity-100": isRead() }}
+                title={isRead() ? "Mark as unread" : "Mark as viewed"}
+              >
+                <Show when={isRead()} fallback={<CircleIcon size={12} />}>
+                  <CheckIcon size={12} class="text-success" />
+                </Show>
+              </button>
             </Show>
-          </button>
+          </div>
         )}
       </div>
     </Show>

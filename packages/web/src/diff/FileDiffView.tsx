@@ -1095,12 +1095,7 @@ export function FileDiffView(props: FileDiffViewProps) {
     }
   };
 
-  const handleToggleRead = (e: MouseEvent) => {
-    e.stopPropagation();
-    props.onToggleRead?.();
-  };
-
-  let headerRef: HTMLButtonElement | undefined;
+  let headerRef: HTMLDivElement | undefined;
 
   // Scroll collapsed file header into view when it would be off-screen
   createEffect(
@@ -1128,62 +1123,73 @@ export function FileDiffView(props: FileDiffViewProps) {
   return (
     <div>
       {/* File Header - sticky */}
-      <button
+      <div
         ref={(el) => {
           headerRef = el;
         }}
-        type="button"
-        onClick={() => setCollapsed(!collapsed())}
         style={{ top: "var(--diff-toolbar-height, 0px)" }}
-        class="w-full flex items-center gap-2 px-3 py-1.5 bg-bg-elevated hover:bg-bg-surface text-left group sticky z-10 border border-border rounded-t-sm"
-        classList={{ "rounded-b-sm": collapsed(), "opacity-60": props.isRead }}
+        class="flex items-stretch bg-bg-elevated sticky z-10 border border-border rounded-t-sm"
+        classList={{ "rounded-b-sm": collapsed() }}
       >
-        {/* Collapse indicator */}
-        <span
-          class="text-text-faint group-hover:text-text-muted text-sm"
-          classList={{ "-rotate-90": collapsed() }}
+        <button
+          type="button"
+          onClick={() => setCollapsed(!collapsed())}
+          aria-expanded={!collapsed()}
+          class="min-w-0 flex-1 flex items-center gap-2 px-3 py-1.5 hover:bg-bg-surface text-left group"
+          classList={{ "opacity-60": props.isRead }}
         >
-          <ChevronDownIcon size={12} />
-        </span>
-
-        {/* Status indicator */}
-        <span class={`text-sm w-3 ${fileType().class}`}>{fileType().label}</span>
-
-        {/* File path - preserve exact casing */}
-        <span class="text-sm text-text-muted group-hover:text-text flex-1 truncate">
-          {props.file.name}
-          {props.file.prevName && <span class="text-text-faint ml-2">← {props.file.prevName}</span>}
-        </span>
-
-        {/* Large/generated file indicator */}
-        <Show when={shouldAutoCollapse()}>
-          <span class="text-sm text-text-faint">
-            {isGeneratedFile() ? "generated" : `${totalLines()} lines`}
-          </span>
-        </Show>
-
-        {/* Comment count */}
-        <Show when={props.comments.length > 0}>
-          <span class="text-sm text-accent">{props.comments.length}</span>
-        </Show>
-
-        {/* Mark as read button */}
-        <Show when={props.onToggleRead}>
+          {/* Collapse indicator */}
           <span
-            onClick={handleToggleRead}
-            class="w-6 h-6 flex items-center justify-center rounded hover:bg-bg transition-colors"
+            class="text-text-faint group-hover:text-text-muted text-sm"
+            classList={{ "-rotate-90": collapsed() }}
+          >
+            <ChevronDownIcon size={12} />
+          </span>
+
+          {/* Status indicator */}
+          <span class={`text-sm w-3 ${fileType().class}`}>{fileType().label}</span>
+
+          {/* File path - preserve exact casing */}
+          <span class="text-sm text-text-muted group-hover:text-text flex-1 truncate">
+            {props.file.name}
+            {props.file.prevName && (
+              <span class="text-text-faint ml-2">← {props.file.prevName}</span>
+            )}
+          </span>
+
+          {/* Large/generated file indicator */}
+          <Show when={shouldAutoCollapse()}>
+            <span class="text-sm text-text-faint">
+              {isGeneratedFile() ? "generated" : `${totalLines()} lines`}
+            </span>
+          </Show>
+
+          {/* Comment count */}
+          <Show when={props.comments.length > 0}>
+            <span class="text-sm text-accent">{props.comments.length}</span>
+          </Show>
+        </button>
+        <Show when={props.onToggleRead}>
+          <button
+            type="button"
+            role="checkbox"
+            aria-checked={!!props.isRead}
+            data-file-read-toggle
+            onClick={() => props.onToggleRead?.()}
+            class="flex shrink-0 items-center gap-1.5 border-l border-border px-3 text-xs hover:bg-bg-surface"
             classList={{
               "text-success": props.isRead,
-              "text-text-faint hover:text-text-muted": !props.isRead,
+              "text-text-muted hover:text-text": !props.isRead,
             }}
-            title={props.isRead ? "Mark as unread" : "Mark as read"}
+            title={props.isRead ? "Mark as unread" : "Mark as viewed"}
           >
-            <Show when={props.isRead} fallback={<CircleIcon />}>
-              <CheckIcon />
+            <Show when={props.isRead} fallback={<CircleIcon size={14} />}>
+              <CheckIcon size={14} />
             </Show>
-          </span>
+            Viewed
+          </button>
         </Show>
-      </button>
+      </div>
 
       {/* Diff content */}
       <Show when={props.onAskAi && bubbleAnchor()}>
