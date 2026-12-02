@@ -571,7 +571,8 @@ const AppContent: Component = () => {
       container.shadowRoot?.querySelector(
         `[data-additions] [data-line="${source.line}"], [data-unified] [data-line="${source.line}"]`,
       );
-    if (!container || (!visible && !expanded)) return false;
+    // A viewed (collapsed) file has no rendered container; focusing a patch line expands it.
+    if (!visible && !expanded) return false;
     scrollToFile(source.path, source.line, "RIGHT");
     return true;
   };
