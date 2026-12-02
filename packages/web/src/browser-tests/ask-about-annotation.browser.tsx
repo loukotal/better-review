@@ -61,3 +61,55 @@ export async function testAskAboutDiffAnnotationFillsChatInBrowser() {
   );
   return result();
 }
+
+/** Clearing a finding's comment draft and closing it must not leave the next open empty. */
+export async function testFindingCommentRefillsAfterClearedDraftInBrowser() {
+  const { check, wait, result } = createAssertions(6000);
+  await mountAppFixture({
+    reviewSnapshot: (sessionId) => ({
+      sessionId,
+      revision: head,
+      running: false,
+      compacting: false,
+      settlements: [],
+      messages: [
+        {
+          id: "review",
+          role: "assistant",
+          parts: [{ type: "text", text: `Review done.\n\n${finding}` }],
+          metadata: { timestamp: "2026-01-01", revision: head },
+        },
+      ],
+    }),
+  });
+  const comment = () =>
+    [...document.querySelectorAll<HTMLButtonElement>("button")].find(
+      (button) =>
+        button.textContent?.trim() === "Comment" &&
+        !button.closest("#chat-panel") &&
+        button.getClientRects().length > 0,
+    );
+  const editor = () =>
+    [...document.querySelectorAll<HTMLTextAreaElement>("textarea:not(:disabled)")].find(
+      (textarea) => !textarea.closest("#chat-panel") && textarea.getClientRects().length > 0,
+    );
+  const open = async () => {
+    await wait(() => !!comment(), "Finding has no Comment action");
+    comment()!.click();
+    await wait(
+      () => !!editor()?.value.includes("The new value skips validation."),
+      `Comment draft not prefilled: ${JSON.stringify(editor()?.value)}`,
+    );
+  };
+  await open();
+  const textarea = editor()!;
+  textarea.value = "";
+  textarea.dispatchEvent(new InputEvent("input", { bubbles: true }));
+  [...document.querySelectorAll<HTMLButtonElement>("button")]
+    .find((button) => button.textContent?.trim() === "Cancel" && button.getClientRects().length)!
+    .click();
+  await wait(() => !editor(), "Comment draft did not close");
+  await open();
+  check(document.activeElement === editor(), "Reopened draft does not have focus");
+  return result();
+}

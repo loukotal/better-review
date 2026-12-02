@@ -275,7 +275,8 @@ export function createIndexedDbGithubJournal(
           initialized: false,
         };
       }
-      if (initial && !draft.initialized)
+      // A cleared draft holds nothing to recover; reopening starts from the prefilled text again.
+      if (initial && (!draft.initialized || !draft.body.trim()))
         draft = { ...draft, body: initial.body, context: initial.context, initialized: true };
       await tx.objectStore("drafts").put(draft);
       await tx.objectStore("editors").put({ slot, draftKey: draft.key, scope: scope.url });
