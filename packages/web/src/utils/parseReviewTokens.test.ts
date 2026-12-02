@@ -6,6 +6,7 @@ import {
   extractReviewOrder,
   hasReviewTokens,
   parseReviewTokens,
+  sanitizeStreamingReviewTokens,
 } from "./parseReviewTokens";
 
 test("parses error severity annotations", () => {
@@ -111,4 +112,41 @@ test("an order inside an annotation cannot leak a placeholder or contribute a to
     expected,
   );
   assert.deepEqual(extractAnnotations(content), expected);
+});
+
+test("parses annotations and review orders with single-bracket closing tags", () => {
+  for (const closeTag of ["</ANNOTATION>>", "<</ANNOTATION>", "</ANNOTATION>"]) {
+    const content = `<<ANNOTATION file="functions/src/embed.service.ts" line="703" severity="warning">>Apply the URL update.${closeTag}`;
+    const parsed = parseReviewTokens(content);
+    assert.equal(parsed.annotations.length, 1);
+    assert.equal(parsed.annotations[0].file, "functions/src/embed.service.ts");
+    assert.equal(parsed.annotations[0].line, 703);
+    assert.equal(parsed.annotations[0].severity, "warning");
+    assert.equal(parsed.annotations[0].message, "Apply the URL update.");
+    assert.equal(parsed.segments.length, 1);
+    assert.equal(parsed.segments[0].type, "annotation");
+    assert.equal(hasReviewTokens(content), true);
+  }
+
+  for (const closeTag of ["</REVIEW_ORDER>>", "<</REVIEW_ORDER>", "</REVIEW_ORDER>"]) {
+    const content = `<<REVIEW_ORDER>>["a.ts", "b.ts"]${closeTag}`;
+    const parsed = parseReviewTokens(content);
+    assert.deepEqual(parsed.reviewOrder, ["a.ts", "b.ts"]);
+    assert.deepEqual(parsed.segments, [{ type: "review-order", files: ["a.ts", "b.ts"] }]);
+  }
+});
+
+test("sanitizeStreamingReviewTokens handles single-bracket closers and incomplete trailing tokens", () => {
+  const closed =
+    'Before <<ANNOTATION file="a.ts" line="1" severity="warning">>Fix this</ANNOTATION>> after';
+  assert.equal(sanitizeStreamingReviewTokens(closed), closed);
+
+  assert.equal(
+    sanitizeStreamingReviewTokens(
+      'Before <<ANNOTATION file="a.ts" line="1" severity="warning">>Partial</ANNOTATION',
+    ),
+    "Before ",
+  );
+
+  assert.equal(sanitizeStreamingReviewTokens("</ANNOTATION>>After"), "After");
 });
