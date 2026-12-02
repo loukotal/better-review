@@ -2,11 +2,12 @@
 // StoreService - Generic disk-backed key-value store
 // =============================================================================
 
-import { mkdir, readFile, readdir, unlink, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { mkdir, readFile, readdir, rename, rm, unlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
-import { Context, Effect, Layer, Ref } from "effect";
+import { Context, Data, Effect, Layer, Ref } from "effect";
 
 export const STORE_BASE_DIR = join(homedir(), ".local", "share", "better-review");
 
@@ -22,11 +23,37 @@ function getErrnoCode(error: unknown): string | undefined {
   return undefined;
 }
 
+/** A stored file exists but is not valid JSON. It is left on disk for manual recovery. */
+export class StoreCorruptError extends Data.TaggedError("StoreCorruptError")<{
+  readonly namespace: string;
+  readonly key: string;
+  readonly filePath: string;
+  readonly cause: unknown;
+}> {
+  override get message(): string {
+    const reason = this.cause instanceof Error ? this.cause.message : String(this.cause);
+    return `Corrupt store entry ${this.namespace}/${this.key} (${this.filePath}): ${reason}`;
+  }
+}
+
+/** Write via a temporary file in the same directory so readers never see a partial file. */
+async function writeFileAtomic(filePath: string, contents: string): Promise<void> {
+  const temporary = join(dirname(filePath), `.${randomUUID()}.${process.pid}.tmp`);
+  try {
+    await writeFile(temporary, contents);
+    await rename(temporary, filePath);
+  } catch (error) {
+    await rm(temporary, { force: true });
+    throw error;
+  }
+}
+
 // =============================================================================
 // StoreService
 // =============================================================================
 
 export interface StoreServiceApi {
+  /** Fails with `StoreCorruptError` when the stored file is not valid JSON. */
   get: <T>(namespace: string, key: string) => Effect.Effect<T | null, Error>;
   set: <T>(namespace: string, key: string, data: T) => Effect.Effect<void, Error>;
   delete: (namespace: string, key: string) => Effect.Effect<void, Error>;
@@ -93,7 +120,12 @@ const makeStoreService = Effect.gen(function* () {
 
       if (text === null) return null;
 
-      const data = JSON.parse(text) as T;
+      const data = yield* Effect.try({
+        try: () => JSON.parse(text) as T,
+        catch: (cause) => new StoreCorruptError({ namespace, key, filePath, cause }),
+      }).pipe(
+        Effect.tapError((error) => Effect.sync(() => console.warn(`[Store] ${error.message}`))),
+      );
 
       // Update cache
       yield* Ref.update(cache, (c) => {
@@ -115,7 +147,7 @@ const makeStoreService = Effect.gen(function* () {
       yield* ensureNamespace(namespace);
 
       const filePath = getFilePath(namespace, key);
-      yield* Effect.tryPromise(() => writeFile(filePath, JSON.stringify(data, null, 2)));
+      yield* Effect.tryPromise(() => writeFileAtomic(filePath, JSON.stringify(data, null, 2)));
 
       // Update cache
       yield* Ref.update(cache, (c) => {

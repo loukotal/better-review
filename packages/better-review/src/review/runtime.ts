@@ -299,22 +299,41 @@ function service() {
   }
   return active;
 }
+/**
+ * Recover admission intents even when the crash happened before the Pi database existed.
+ * Recovery is per session: an unreadable session file or a session whose recovery throws is
+ * logged and skipped (and left on disk) so it cannot stop the other sessions or the server.
+ */
+export async function recoverPendingAdmissions(options: {
+  directory: string;
+  readSession: (id: string) => Promise<PrReviewSession | null>;
+  recover: (id: string) => Promise<unknown>;
+}) {
+  for (const file of await readdir(options.directory).catch(() => [])) {
+    if (!file.endsWith(".json")) continue;
+    try {
+      const session = await options.readSession(file.slice(0, -5));
+      if (
+        session?.runtimeVersion === 3 &&
+        session.automaticReview?.prompt &&
+        !session.automaticReview.submissionId
+      )
+        await options.recover(session.id);
+    } catch (error) {
+      console.error(`[Review] Could not recover review session ${file}; skipping it:`, error);
+    }
+  }
+}
 export async function startReviewRuntime() {
+  // Lock ownership and the Microsandbox runtime are deliberate fail-fast startup requirements.
   await service().claim();
   await cleanupOrphanedMicrosandboxes();
   await service().resume();
-  // Recover admission intents even when the crash happened before the Pi database existed.
-  const directory = path.join(STORE_BASE_DIR, PR_REVIEW_SESSIONS_NAMESPACE);
-  for (const file of await readdir(directory).catch(() => [])) {
-    if (!file.endsWith(".json")) continue;
-    const session = await readPrReviewSession(file.slice(0, -5));
-    if (
-      session?.runtimeVersion === 3 &&
-      session.automaticReview?.prompt &&
-      !session.automaticReview.submissionId
-    )
-      await service().get(session.id);
-  }
+  await recoverPendingAdmissions({
+    directory: path.join(STORE_BASE_DIR, PR_REVIEW_SESSIONS_NAMESPACE),
+    readSession: readPrReviewSession,
+    recover: (id) => service().get(id),
+  });
 }
 export async function stopReviewRuntime() {
   const previous = active;

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -12,7 +12,7 @@ import type { ReviewModelIntent } from "@better-review/shared";
 
 import type { ResolvedReviewModel } from "../model-resolution";
 import { fixtureModels, fixtureSandbox, fixtureSession } from "./fixtures";
-import { createReviewRuntime } from "./runtime";
+import { createReviewRuntime, recoverPendingAdmissions } from "./runtime";
 
 function gate<T>() {
   let resolve!: (value: T) => void;
@@ -492,5 +492,46 @@ test("normal HTTP review transport admits durable work, supports reconnect snaps
       })
     ).status,
     400,
+  );
+});
+
+test("startup admission recovery skips a corrupt session file and a failing session, then continues", async (t) => {
+  const directory = await mkdtemp(path.join(tmpdir(), "pi-recover-admissions-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const pending = (id: string) => ({
+    ...fixtureSession,
+    id,
+    automaticReview: { idempotencyKey: `key-${id}`, prompt: "Review" },
+  });
+  await writeFile(path.join(directory, "a-corrupt.json"), '{"runtimeVersion": 3, "id": "a-cor');
+  await writeFile(path.join(directory, "b-throws.json"), JSON.stringify(pending("b-throws")));
+  await writeFile(path.join(directory, "c-pending.json"), JSON.stringify(pending("c-pending")));
+  await writeFile(path.join(directory, "d-done.json"), JSON.stringify(fixtureSession));
+  const recovered: string[] = [];
+  const logged: unknown[][] = [];
+  const originalError = console.error;
+  console.error = (...args: unknown[]) => logged.push(args);
+  try {
+    await recoverPendingAdmissions({
+      directory,
+      readSession: async (id) =>
+        JSON.parse(await readFile(path.join(directory, `${id}.json`), "utf8")),
+      recover: async (id) => {
+        if (id === "b-throws") throw new Error("engine failed to open");
+        recovered.push(id);
+      },
+    });
+  } finally {
+    console.error = originalError;
+  }
+  assert.deepEqual(recovered, ["c-pending"]);
+  assert.equal(logged.length, 2);
+  const messages = logged.map((args) => String(args[0])).toSorted();
+  assert.match(messages[0] ?? "", /a-corrupt\.json/);
+  assert.match(messages[1] ?? "", /b-throws\.json/);
+  // The corrupt file is left untouched for manual recovery.
+  assert.equal(
+    await readFile(path.join(directory, "a-corrupt.json"), "utf8"),
+    '{"runtimeVersion": 3, "id": "a-cor',
   );
 });

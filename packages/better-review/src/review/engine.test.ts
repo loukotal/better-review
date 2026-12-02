@@ -647,3 +647,65 @@ test("real Pi compaction and reset head publications retain the full review tran
     await engine.close();
   }
 });
+
+for (const failure of ["acquire", "beginSubmission", "endSubmission"] as const)
+  test(`a failed sandbox ${failure} affects only its submission; the next one retries cleanly`, async (t) => {
+    const dir = await mkdtemp(path.join(tmpdir(), `pi-review-sandbox-${failure}-`));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const { models, model } = fixtureModels();
+    let acquired = 0;
+    let began = 0;
+    let ended = 0;
+    const engine = await openReviewEngine({
+      database: path.join(dir, "review.sqlite"),
+      session: fixtureSession,
+      models,
+      model,
+      sandbox: async (session) => {
+        acquired++;
+        if (failure === "acquire" && acquired === 1)
+          throw new Error("All review sandboxes are busy; try again shortly");
+        const vm = fixtureSandbox(session.headSha);
+        return {
+          ...vm,
+          beginSubmission: async () => {
+            began++;
+            if (failure === "beginSubmission" && began === 1)
+              throw new Error("sandbox failed to boot");
+          },
+          endSubmission: async () => {
+            ended++;
+            if (failure === "endSubmission" && ended === 1) throw new Error("sandbox reset failed");
+          },
+        };
+      },
+    });
+    let closed = false;
+    t.after(() => (closed ? undefined : engine.close()));
+    const originalError = console.error;
+    console.error = () => {};
+    t.after(() => {
+      console.error = originalError;
+    });
+
+    await engine.submit("First", "first", model);
+    await engine.conversation.waitForIdle(context);
+    await new Promise((resolve) => setImmediate(resolve));
+    await engine.abort();
+
+    await engine.submit("Second", "second", model);
+    await engine.conversation.waitForIdle(context);
+    await new Promise((resolve) => setImmediate(resolve));
+    const snapshot = await engine.snapshot();
+    assert.equal(snapshot.settlements.at(-1)?.outcome, "completed");
+    const lastTool = snapshot.messages
+      .flatMap((message) => message.parts)
+      .findLast((part) => part.type === "dynamic-tool");
+    assert.ok(lastTool?.type === "dynamic-tool" && !lastTool.errorText, "second read succeeds");
+    assert.equal(acquired, 2);
+    // Every sandbox whose submission started is ended exactly once; a failed acquire/begin is not.
+    assert.equal(ended, failure === "endSubmission" ? 2 : 1);
+
+    await engine.close();
+    closed = true;
+  });

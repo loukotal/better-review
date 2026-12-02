@@ -6,7 +6,7 @@ import type {
   ReviewSessionStatus,
 } from "@better-review/shared";
 
-import { StoreService, StoreServiceLive } from "./store";
+import { StoreCorruptError, StoreService, StoreServiceLive } from "./store";
 
 const REVIEW_SESSIONS_NAMESPACE = "review-sessions";
 const REVIEW_SESSION_RESULTS_NAMESPACE = "review-session-results";
@@ -65,7 +65,12 @@ export const makeReviewSessionService = Effect.gen(function* () {
       Effect.gen(function* () {
         const sessionIds = yield* store.list(REVIEW_SESSIONS_NAMESPACE);
         const sessions = yield* Effect.forEach(sessionIds, (sessionId) =>
-          store.get<ReviewSession>(REVIEW_SESSIONS_NAMESPACE, sessionId),
+          store.get<ReviewSession>(REVIEW_SESSIONS_NAMESPACE, sessionId).pipe(
+            // One unreadable session file (already logged by the store) must not hide the rest.
+            Effect.catch((error) =>
+              error instanceof StoreCorruptError ? Effect.succeed(null) : Effect.fail(error),
+            ),
+          ),
         );
 
         return sessions

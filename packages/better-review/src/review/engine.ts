@@ -54,22 +54,40 @@ export async function openReviewEngine(options: {
   let closed = false;
   let admissions: Promise<void> = Promise.resolve();
   let session = options.session;
+  // `cleanup` serializes sandbox release before the next acquire. It must never stay
+  // rejected: one failed acquire/release would otherwise fail every later submission.
   const releaseSandbox = async () => {
     const active = vm;
     vm = undefined;
     if (active)
       cleanup = cleanup.then(async () => {
-        await (await active).endSubmission();
+        // A failed acquire was already reported to the tool call that needed it, and a
+        // failed beginSubmission releases its own lease; only a started sandbox needs ending.
+        const sandbox = await active.catch(() => undefined);
+        if (!sandbox) return;
+        try {
+          await sandbox.endSubmission();
+        } catch (error) {
+          console.error("[Review] Failed to release review sandbox:", error);
+        }
       });
     await cleanup;
   };
-  const getSandbox = () =>
-    (vm ??= cleanup
+  const getSandbox = () => {
+    if (vm) return vm;
+    const pending = cleanup
       .then(() => options.sandbox(session))
       .then(async (sandbox) => {
         await sandbox.beginSubmission();
         return sandbox;
-      }));
+      });
+    vm = pending;
+    // Forget a failed acquire so the next tool call or submission retries cleanly.
+    pending.catch(() => {
+      if (vm === pending) vm = undefined;
+    });
+    return pending;
+  };
   const registry = createRegistry();
   registry.install(reviewerExtension(async () => session, getSandbox));
   const storage = await openNodeSqliteStorage(options.database);

@@ -484,10 +484,21 @@ export type GhServiceApi = GhCli;
 
 const GH_COMMAND_TIMEOUT_MS = Number(process.env.GH_COMMAND_TIMEOUT_MS ?? 45_000);
 
+let ghCommandRunner: typeof runCommand = runCommand;
+
+/** Test seam: replace the `gh` process runner. Returns a function that restores the original. */
+export function setGhCommandRunnerForTests(runner: typeof runCommand): () => void {
+  const previous = ghCommandRunner;
+  ghCommandRunner = runner;
+  return () => {
+    ghCommandRunner = previous;
+  };
+}
+
 const runGh = (...args: string[]) =>
   Effect.tryPromise({
     try: async () => {
-      const { stdout, stderr, exitCode, timedOut } = await runCommand("gh", args, {
+      const { stdout, stderr, exitCode, timedOut } = await ghCommandRunner("gh", args, {
         timeoutMs: GH_COMMAND_TIMEOUT_MS,
       });
 
@@ -505,6 +516,16 @@ const runGh = (...args: string[]) =>
     },
     catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
   });
+
+// REST list endpoints return 30 items per page by default. Request full pages, follow every
+// page, and slurp them into one JSON array of pages (`--paginate` alone concatenates arrays).
+const readAllPages = <S extends Schema.ConstraintDecoder<unknown>>(path: string, item: S) =>
+  runGh("api", `${path}?per_page=100`, "--paginate", "--slurp").pipe(
+    Effect.flatMap((json) =>
+      json.trim() ? parseJsonPreserve(Schema.Array(Schema.Array(item)))(json) : Effect.succeed([]),
+    ),
+    Effect.map((pages): readonly S["Type"][] => pages.flat()),
+  );
 
 // Validate it's a PR number or valid PR URL (not an issue URL)
 const validatePrUrl = (url: string): Effect.Effect<void, GhError> => {
@@ -1086,14 +1107,10 @@ const ghCli: GhCli = {
   listComments: (urlOrNumber: string) =>
     Effect.gen(function* () {
       const { owner, repo, number } = yield* getPrInfo(urlOrNumber);
-      const result = (yield* runGh(
-        "api",
+      return yield* readAllPages(
         `repos/${owner}/${repo}/pulls/${number}/comments`,
-        "--jq",
-        ".",
-      )).trim();
-      if (!result) return [];
-      return yield* Effect.sync(() => decodeGithubReviewComments(JSON.parse(result)));
+        PRCommentSchema,
+      );
     }).pipe(
       Effect.mapError((cause) => new GhError({ command: "getComments", cause })),
       Effect.withSpan("GhService.getComments", { attributes: { urlOrNumber } }),
@@ -1103,14 +1120,10 @@ const ghCli: GhCli = {
     Effect.gen(function* () {
       const { owner, repo, number } = yield* getPrInfo(urlOrNumber);
       // PRs are issues in GitHub's API, so we use the issues endpoint for top-level comments
-      const result = (yield* runGh(
-        "api",
+      return yield* readAllPages(
         `repos/${owner}/${repo}/issues/${number}/comments`,
-        "--jq",
-        ".",
-      )).trim();
-      if (!result) return [];
-      return yield* parseJsonPreserve(Schema.Array(IssueCommentSchema))(result);
+        IssueCommentSchema,
+      );
     }).pipe(
       Effect.mapError((cause) => new GhError({ command: "getIssueComments", cause })),
       Effect.withSpan("GhService.getIssueComments", {
@@ -1239,13 +1252,11 @@ const ghCli: GhCli = {
   listCommits: (prUrl: string) =>
     Effect.gen(function* () {
       const { owner, repo, number } = yield* getPrInfo(prUrl);
-      const result = yield* runGh(
-        "api",
+      // Paginated, but GitHub itself caps this endpoint at 250 commits.
+      const rawCommits = yield* readAllPages(
         `repos/${owner}/${repo}/pulls/${number}/commits`,
-        "--jq",
-        ".",
+        RawCommitSchema,
       );
-      const rawCommits = yield* parseJsonPreserve(Schema.Array(RawCommitSchema))(result);
 
       return rawCommits.map((c) => ({
         sha: c.sha,

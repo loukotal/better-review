@@ -10,7 +10,10 @@ import {
   decodeGithubReviewStatus,
   decodeGithubPrSearchResponse,
   GhError,
+  GhService,
+  GhServiceLive,
   isPullRequestDiffTooLarge,
+  setGhCommandRunnerForTests,
 } from "./gh";
 
 test("review status uses GitHub's aggregate decision and verifies its head", () => {
@@ -367,4 +370,85 @@ test("detects too-large PR diff errors through nested causes", () => {
 
   assert.equal(isPullRequestDiffTooLarge(nested), true);
   assert.equal(isPullRequestDiffTooLarge(new Error("HTTP 500")), false);
+});
+
+test("list endpoints request full pages and flatten every page of a paginated response", async () => {
+  const comment = (id: number) => ({
+    id,
+    node_id: `node-${id}`,
+    path: "src/a.ts",
+    line: 1,
+    original_line: 1,
+    side: "RIGHT",
+    body: `comment ${id}`,
+    html_url: `https://github.com/o/r/pull/1#discussion_r${id}`,
+    user: { login: "reviewer", avatar_url: "" },
+    created_at: "2026-01-01T00:00:00Z",
+  });
+  const issueComment = (id: number) => ({
+    id,
+    node_id: `issue-node-${id}`,
+    body: `issue comment ${id}`,
+    html_url: `https://github.com/o/r/pull/1#issuecomment-${id}`,
+    user: { login: "reviewer", avatar_url: "" },
+    created_at: "2026-01-01T00:00:00Z",
+    updated_at: "2026-01-01T00:00:00Z",
+  });
+  const commit = (id: number) => ({
+    sha: String(id).padStart(40, "0"),
+    commit: { message: `commit ${id}`, author: { name: "a", date: "2026-01-01T00:00:00Z" } },
+    author: { login: "a", avatar_url: "" },
+  });
+  const range = (from: number, to: number) =>
+    Array.from({ length: to - from + 1 }, (_, i) => from + i);
+  const pagesFor: Record<string, unknown[][]> = {
+    "repos/o/r/pulls/1/comments": [range(1, 100).map(comment), range(101, 130).map(comment)],
+    "repos/o/r/issues/1/comments": [range(1, 100).map(issueComment), [issueComment(101)]],
+    "repos/o/r/pulls/1/commits": [range(1, 100).map(commit), range(101, 145).map(commit)],
+  };
+  const calls: string[][] = [];
+  const restore = setGhCommandRunnerForTests(async (_command, args) => {
+    calls.push(args);
+    const [path, query] = (args[1] ?? "").split("?");
+    const pages = pagesFor[path ?? ""];
+    if (!pages) throw new Error(`unexpected gh call: ${args.join(" ")}`);
+    // Without pagination GitHub returns only its default first page of 30 items.
+    if (query !== "per_page=100" || !args.includes("--paginate"))
+      return {
+        stdout: JSON.stringify(pages.flat().slice(0, 30)),
+        stderr: "",
+        exitCode: 0,
+        timedOut: false,
+      };
+    // `gh api --paginate --slurp` wraps every page in one outer JSON array.
+    const stdout = args.includes("--slurp")
+      ? JSON.stringify(pages)
+      : pages.map((page) => JSON.stringify(page)).join("");
+    return { stdout, stderr: "", exitCode: 0, timedOut: false };
+  });
+  try {
+    const url = "https://github.com/o/r/pull/1";
+    const { comments, issueComments, commits } = await Effect.runPromise(
+      Effect.gen(function* () {
+        const gh = yield* GhService;
+        return {
+          comments: yield* gh.listComments(url),
+          issueComments: yield* gh.listIssueComments(url),
+          commits: yield* gh.listCommits(url),
+        };
+      }).pipe(Effect.provide(GhServiceLive)),
+    );
+    assert.equal(comments.length, 130);
+    assert.equal(comments.at(-1)?.id, 130);
+    assert.equal(issueComments.length, 101);
+    assert.equal(commits.length, 145);
+    assert.equal(commits.at(-1)?.message, "commit 145");
+    for (const args of calls) {
+      assert.ok(args.includes("--paginate"), args.join(" "));
+      assert.ok(args.includes("--slurp"), args.join(" "));
+      assert.ok(!args.includes("--jq"), args.join(" "));
+    }
+  } finally {
+    restore();
+  }
 });

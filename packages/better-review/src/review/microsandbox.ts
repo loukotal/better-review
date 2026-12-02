@@ -48,6 +48,7 @@ export interface SubmissionSandbox {
   exists(path: string): Promise<boolean>;
   mkdir(path: string, options?: { recursive?: boolean }): Promise<void>;
   rm(path: string, options?: { recursive?: boolean; force?: boolean }): Promise<void>;
+  /** Releases its own resources when it rejects; `endSubmission` is only called after success. */
   beginSubmission(): Promise<void>;
   endSubmission(): Promise<void>;
 }
