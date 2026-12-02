@@ -62,7 +62,12 @@ import type { SelectionSourceContext } from "./lib/selection-question-message";
 import { highlightCode, clearHighlightCache } from "./lib/shiki";
 import { trpc } from "./lib/trpc";
 import { buildFeedbackText } from "./utils/feedback-text";
-import { parseReviewTokens, type Annotation, type MessageSegment } from "./utils/parseReviewTokens";
+import {
+  parseReviewTokens,
+  sanitizeStreamingReviewTokens,
+  type Annotation,
+  type MessageSegment,
+} from "./utils/parseReviewTokens";
 
 // Configure marked for safe, minimal output
 marked.setOptions({
@@ -952,31 +957,6 @@ export function ChatPanel(props: ChatPanelProps) {
 
   // Helper to escape HTML for placeholders
   const escapeHtml = escapeHtmlText;
-
-  function sanitizeStreamingReviewTokens(content: string) {
-    let sanitized = content;
-
-    for (const tokenName of ["ANNOTATION", "REVIEW_ORDER"]) {
-      const closeToken = `<</${tokenName}>>`;
-      const openToken = `<<${tokenName}`;
-      const firstCloseIndex = sanitized.indexOf(closeToken);
-      const firstOpenIndex = sanitized.indexOf(openToken);
-
-      if (firstCloseIndex !== -1 && (firstOpenIndex === -1 || firstCloseIndex < firstOpenIndex)) {
-        sanitized = sanitized.slice(firstCloseIndex + closeToken.length);
-      }
-
-      const trailingOpenIndex = sanitized.lastIndexOf(openToken);
-      if (trailingOpenIndex !== -1) {
-        const trailingCloseIndex = sanitized.indexOf(closeToken, trailingOpenIndex);
-        if (trailingCloseIndex === -1) {
-          sanitized = sanitized.slice(0, trailingOpenIndex);
-        }
-      }
-    }
-
-    return sanitized;
-  }
 
   // Render a message segment
   function MessageSegmentView(segmentProps: {

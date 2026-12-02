@@ -32,9 +32,9 @@ export interface ParsedMessage {
 }
 
 // Regex patterns
-const REVIEW_ORDER_PATTERN = /<<REVIEW_ORDER>>([\s\S]*?)<<\/REVIEW_ORDER>>/g;
+const REVIEW_ORDER_PATTERN = /<<REVIEW_ORDER>>([\s\S]*?)<{1,2}\/REVIEW_ORDER>{1,2}/g;
 const ANNOTATION_PATTERN =
-  /<<ANNOTATION\s+file="([^"]+)"\s+line="([^"]+)"\s+severity="(info|note|warning|critical|error)">>([^]*?)<<\/ANNOTATION>>/g;
+  /<<ANNOTATION\s+file="([^"]+)"\s+line="([^"]+)"\s+severity="(info|note|warning|critical|error)">>([^]*?)<{1,2}\/ANNOTATION>{1,2}/g;
 // Match file refs, optionally wrapped in ** (bold markdown)
 const FILE_REF_PATTERN = /\*{0,2}\[\[file:([^\]:\s]+)(?::(\d+))?\]\]\*{0,2}/g;
 
@@ -203,4 +203,26 @@ export function extractAnnotations(content: string): Annotation[] {
     return "";
   });
   return annotations;
+}
+
+export function sanitizeStreamingReviewTokens(content: string): string {
+  let sanitized = content;
+
+  for (const tokenName of ["ANNOTATION", "REVIEW_ORDER"]) {
+    const closePattern = new RegExp(`<{1,2}\\/${tokenName}>{1,2}`);
+    const openToken = `<<${tokenName}`;
+    const firstCloseMatch = closePattern.exec(sanitized);
+    const firstOpenIndex = sanitized.indexOf(openToken);
+
+    if (firstCloseMatch && (firstOpenIndex === -1 || firstCloseMatch.index < firstOpenIndex)) {
+      sanitized = sanitized.slice(firstCloseMatch.index + firstCloseMatch[0].length);
+    }
+
+    const trailingOpenIndex = sanitized.lastIndexOf(openToken);
+    if (trailingOpenIndex !== -1 && !closePattern.test(sanitized.slice(trailingOpenIndex))) {
+      sanitized = sanitized.slice(0, trailingOpenIndex);
+    }
+  }
+
+  return sanitized;
 }
