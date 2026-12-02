@@ -1,6 +1,4 @@
-import { randomUUID, timingSafeEqual } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
-import { stat, readFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -9,24 +7,25 @@ import { fetchRequestHandler } from "@trpc/server/adapters/fetch";
 import { Effect } from "effect";
 import { Hono, type Context } from "hono";
 
-import type { ReviewSessionAnnotation } from "@better-review/shared";
 import { isGitHubAssetId } from "@better-review/shared/github-asset";
 
 import { ReviewSessionService } from "./agent-sessions";
 import { createAppUpdateChecker } from "./app-update";
 import { createAppUpdateControl } from "./app-update-control";
+import { createRequireApiAuth, readDevTokenFile, type RequireApiAuth } from "./auth";
 import { runCommand } from "./command";
 import { startCommentFeedRuntime, stopCommentFeedRuntime } from "./comment-feed/runtime";
 import { corsMiddleware, getCorsHeaders, withCors } from "./cors";
 import { GhService } from "./gh/gh";
 import { createGithubOutboxAdapter } from "./github-outbox/github";
 import { startGithubOutboxRuntime, stopGithubOutboxRuntime } from "./github-outbox/runtime";
-import { manualSourceResponse } from "./manual-source-route";
 import { PrCheckoutService } from "./pr-checkout";
-import { getErrorMessage } from "./response";
+import { logRoutes, startStallChecker } from "./request-log";
 import { createReviewApp, startReviewRuntime, stopReviewRuntime } from "./review/runtime";
 import { runtime } from "./runtime";
+import { createSessionRoutes } from "./session-routes";
 import { PrContextService, PrListCacheService } from "./state";
+import { serveStatic } from "./static";
 import { createContext } from "./trpc/context";
 import { appRouter } from "./trpc/routers";
 
@@ -41,13 +40,7 @@ const repoRoot = path.resolve(currentDir, "../../..");
 const devTokenFile = path.join(repoRoot, ".better-review-api-token");
 const checkAppUpdate = createAppUpdateChecker(repoRoot);
 
-function readDevTokenFile(): string | null {
-  if (!existsSync(devTokenFile)) return null;
-  const token = readFileSync(devTokenFile, "utf8").trim();
-  return token.length > 0 ? token : null;
-}
-
-const apiToken = process.env.BETTER_REVIEW_API_TOKEN?.trim() || readDevTokenFile();
+const apiToken = process.env.BETTER_REVIEW_API_TOKEN?.trim() || readDevTokenFile(devTokenFile);
 const apiAuthDisabled = process.env.BETTER_REVIEW_DISABLE_API_AUTH === "1";
 const instanceId = randomUUID();
 const appUpdateControl = createAppUpdateControl({
@@ -58,7 +51,6 @@ const appUpdateControl = createAppUpdateControl({
   supervisorToken: process.env.BETTER_REVIEW_SUPERVISOR_TOKEN,
   checkStatus: checkAppUpdate,
 });
-const apiTokenCookieName = "better_review_api_token";
 
 if (!apiToken && !apiAuthDisabled) {
   throw new Error(
@@ -70,256 +62,7 @@ if (isProduction) {
   console.log(`[static] Production mode enabled, serving from: ${staticDir}`);
 }
 
-function resolveStaticFilePath(urlPathname: string): string | null {
-  // Treat the pathname as a URL path, normalize it, and ensure it stays within staticDir.
-  let decoded: string;
-  try {
-    decoded = decodeURIComponent(urlPathname);
-  } catch {
-    return null;
-  }
-
-  const normalized = path.posix.normalize(decoded);
-  const rel = normalized.replace(/^\/+/, "");
-  const abs = path.resolve(staticDir, rel);
-  const staticDirWithSep = staticDir.endsWith(path.sep) ? staticDir : staticDir + path.sep;
-  if (abs !== staticDir && !abs.startsWith(staticDirWithSep)) return null;
-  return abs;
-}
-
-async function fileExists(filePath: string): Promise<boolean> {
-  try {
-    return (await stat(filePath)).isFile();
-  } catch (error) {
-    if (error && typeof error === "object" && (error as NodeJS.ErrnoException).code === "ENOENT") {
-      return false;
-    }
-    throw error;
-  }
-}
-
-function getContentType(filePath: string): string | undefined {
-  const extension = path.extname(filePath).toLowerCase();
-  switch (extension) {
-    case ".html":
-      return "text/html; charset=utf-8";
-    case ".js":
-    case ".mjs":
-      return "text/javascript; charset=utf-8";
-    case ".css":
-      return "text/css; charset=utf-8";
-    case ".json":
-    case ".map":
-      return "application/json; charset=utf-8";
-    case ".svg":
-      return "image/svg+xml";
-    case ".png":
-      return "image/png";
-    case ".jpg":
-    case ".jpeg":
-      return "image/jpeg";
-    case ".gif":
-      return "image/gif";
-    case ".webp":
-      return "image/webp";
-    case ".ico":
-      return "image/x-icon";
-    case ".wasm":
-      return "application/wasm";
-    case ".woff":
-      return "font/woff";
-    case ".woff2":
-      return "font/woff2";
-    case ".txt":
-      return "text/plain; charset=utf-8";
-    default:
-      return undefined;
-  }
-}
-
-async function fileResponse(filePath: string, headers: HeadersInit = {}): Promise<Response> {
-  const responseHeaders = new Headers(headers);
-  const contentType = getContentType(filePath);
-  if (contentType && !responseHeaders.has("Content-Type")) {
-    responseHeaders.set("Content-Type", contentType);
-  }
-
-  return new Response(await readFile(filePath), { headers: responseHeaders });
-}
-
-async function serveStatic(pathname: string): Promise<Response> {
-  if (pathname === "/api" || pathname.startsWith("/api/")) {
-    return new Response("Not Found", { status: 404 });
-  }
-
-  const resolved = resolveStaticFilePath(pathname);
-  if (resolved) {
-    if (await fileExists(resolved)) {
-      return fileResponse(resolved);
-    }
-  }
-
-  return fileResponse(path.join(staticDir, "index.html"), { "Content-Type": "text/html" });
-}
-
-function constantTimeEqual(a: string, b: string): boolean {
-  const aBuffer = Buffer.from(a);
-  const bBuffer = Buffer.from(b);
-  if (aBuffer.length !== bBuffer.length) return false;
-  return timingSafeEqual(aBuffer, bBuffer);
-}
-
-function getRequestToken(req: Request): string | null {
-  const authorization = req.headers.get("authorization");
-  if (authorization?.startsWith("Bearer ")) {
-    return authorization.slice("Bearer ".length).trim();
-  }
-
-  const connectionParamsToken = getConnectionParamsToken(req);
-  if (connectionParamsToken) return connectionParamsToken;
-
-  return getCookie(req, apiTokenCookieName);
-}
-
-function getConnectionParamsToken(req: Request): string | null {
-  const rawParams = new URL(req.url).searchParams.get("connectionParams");
-  if (!rawParams) return null;
-
-  try {
-    const params = JSON.parse(rawParams) as { authorization?: unknown };
-    const value = typeof params.authorization === "string" ? params.authorization : "";
-    return value.startsWith("Bearer ") ? value.slice("Bearer ".length).trim() : null;
-  } catch {
-    return null;
-  }
-}
-
-function getCookie(req: Request, name: string): string | null {
-  const cookie = req.headers.get("cookie");
-  if (!cookie) return null;
-
-  for (const part of cookie.split(";")) {
-    const [rawKey, ...rawValue] = part.trim().split("=");
-    if (rawKey !== name) continue;
-    const value = rawValue.join("=");
-    try {
-      return decodeURIComponent(value);
-    } catch {
-      return value;
-    }
-  }
-
-  return null;
-}
-
-function isPublicApiRequest(req: Request): boolean {
-  const url = new URL(req.url);
-  if (req.method === "OPTIONS") return true;
-  if (url.pathname === "/api/sessions/healthcheck") return true;
-  if (req.method === "GET" && url.pathname.startsWith("/api/github-asset/")) return true;
-  return false;
-}
-
-function requireApiAuth(req: Request): Response | null {
-  if (apiAuthDisabled || !apiToken || isPublicApiRequest(req)) return null;
-
-  const requestToken = getRequestToken(req);
-  if (!requestToken || !constantTimeEqual(requestToken, apiToken)) {
-    return Response.json({ error: "Unauthorized" }, { status: 401 });
-  }
-
-  return null;
-}
-
-// =============================================================================
-// Request Logging
-// =============================================================================
-
-const activeRequests = new Map<string, { method: string; path: string; start: number }>();
-let requestCounter = 0;
-
-function formatRequestPath(url: URL): string {
-  const redacted = new URL(url);
-  if (redacted.searchParams.has("connectionParams")) {
-    redacted.searchParams.set("connectionParams", "[redacted]");
-  }
-  return redacted.pathname + redacted.search;
-}
-
-function loggedHandler<T extends (req: Request) => Response | Promise<Response>>(handler: T): T {
-  return ((req: Request) => {
-    const id = String(++requestCounter);
-    const url = new URL(req.url);
-    const method = req.method;
-    const path = formatRequestPath(url);
-    const start = Date.now();
-    const quietPendingResultPoll =
-      method === "GET" && /^\/api\/sessions\/[^/]+\/result(?:\?|$)/.test(path);
-
-    if (!quietPendingResultPoll) {
-      activeRequests.set(id, { method, path, start });
-      console.log(`[req] --> ${method} ${path} (id=${id})`);
-    }
-
-    const cleanup = (status: number) => {
-      activeRequests.delete(id);
-      if (quietPendingResultPoll && status === 204) return;
-      const duration = Date.now() - start;
-      console.log(`[req] <-- ${method} ${path} ${status} ${duration}ms (id=${id})`);
-    };
-
-    try {
-      const authError = requireApiAuth(req);
-      if (authError) {
-        cleanup(authError.status);
-        return authError;
-      }
-
-      const result = handler(req);
-      if (result instanceof Promise) {
-        return result.then(
-          (res) => {
-            cleanup(res.status);
-            return res;
-          },
-          (err) => {
-            cleanup(500);
-            throw err;
-          },
-        );
-      }
-      cleanup(result.status);
-      return result;
-    } catch (err) {
-      cleanup(500);
-      throw err;
-    }
-  }) as T;
-}
-
-/** Wrap all handlers in a routes object with request logging */
-function logRoutes<T extends Record<string, unknown>>(routes: T): T {
-  const wrapped: Record<string, unknown> = {};
-  for (const [pattern, handler] of Object.entries(routes)) {
-    if (typeof handler === "function") {
-      wrapped[pattern] = loggedHandler(handler as (req: Request) => Response | Promise<Response>);
-    } else if (typeof handler === "object" && handler !== null) {
-      // Route with method handlers: { GET: fn, POST: fn, ... }
-      const methods: Record<string, unknown> = {};
-      for (const [method, fn] of Object.entries(handler as Record<string, unknown>)) {
-        if (typeof fn === "function") {
-          methods[method] = loggedHandler(fn as (req: Request) => Response | Promise<Response>);
-        } else {
-          methods[method] = fn;
-        }
-      }
-      wrapped[pattern] = methods;
-    } else {
-      wrapped[pattern] = handler;
-    }
-  }
-  return wrapped as T;
-}
+const requireApiAuth: RequireApiAuth = createRequireApiAuth({ apiToken, apiAuthDisabled });
 
 type FetchHandler = (req: Request) => Response | Promise<Response>;
 
@@ -361,7 +104,7 @@ function createApp(routes: Record<string, unknown>): Hono {
 
   app.notFound((c) => {
     if (isProduction) {
-      return serveStatic(new URL(c.req.raw.url).pathname);
+      return serveStatic(staticDir, new URL(c.req.raw.url).pathname);
     }
 
     return new Response("Not Found", { status: 404 });
@@ -415,22 +158,7 @@ async function startServer(app: Hono, hostname: string, port: number): Promise<S
   return server;
 }
 
-// Periodically log requests that have been running for too long
-const STALL_CHECK_INTERVAL = 10_000; // 10s
-const STALL_THRESHOLD = 15_000; // 15s
-
-const stallChecker = setInterval(() => {
-  const now = Date.now();
-  for (const [id, { method, path, start }] of activeRequests) {
-    const elapsed = now - start;
-    if (elapsed > STALL_THRESHOLD) {
-      console.warn(`[req] STALLED: ${method} ${path} has been running for ${elapsed}ms (id=${id})`);
-    }
-  }
-}, STALL_CHECK_INTERVAL);
-
-// Ensure the interval doesn't prevent process exit
-stallChecker.unref();
+const stallChecker = startStallChecker();
 
 // =============================================================================
 // Route Handlers
@@ -546,244 +274,7 @@ const createRoutes = ({ gh, prContext, reviewSessions }: RouteServices) => ({
     POST: (req: Request) => appUpdateControl.start(req),
   },
 
-  "/api/sessions": {
-    GET: async (req: Request) => {
-      try {
-        const scope = new URL(req.url).searchParams.get("scope") ?? undefined;
-        const sessions = await runtime.runPromise(reviewSessions.listSessions(scope));
-        return Response.json({ sessions });
-      } catch (error) {
-        return Response.json({ error: getErrorMessage(error) }, { status: 500 });
-      }
-    },
-    POST: async (req: Request) => {
-      try {
-        const body = (await req.json()) as {
-          mode?: "plan" | "message" | "diff";
-          origin?: string;
-          title?: string;
-          cwd?: string;
-          repoRoot?: string;
-          branch?: string | null;
-          payload?:
-            | { kind: "markdown"; content: string }
-            | { kind: "message"; content: string }
-            | {
-                kind: "diff";
-                rawPatch: string;
-                label?: string;
-                selectedVariantId?: string;
-                variants?: Array<{
-                  id: string;
-                  label: string;
-                  description?: string;
-                  baseRef?: string;
-                  commit?: { sha: string; message: string };
-                  commits?: Array<{ sha: string; message: string }>;
-                  rawPatch: string;
-                }>;
-              };
-          returnChannel?: { type: "stdout" | "http"; endpoint?: string };
-        };
-
-        if (!body.mode || !body.title || !body.payload) {
-          return Response.json({ error: "Missing mode, title, or payload" }, { status: 400 });
-        }
-
-        const session = await runtime.runPromise(
-          reviewSessions.createSession({
-            mode: body.mode,
-            origin: body.origin ?? "manual",
-            title: body.title,
-            cwd: body.cwd,
-            repoRoot: body.repoRoot,
-            branch: body.branch,
-            payload: body.payload,
-            returnChannel: body.returnChannel,
-          }),
-        );
-
-        return Response.json(session, { status: 201 });
-      } catch (error) {
-        return Response.json({ error: getErrorMessage(error) }, { status: 500 });
-      }
-    },
-  },
-
-  "/api/sessions/*": {
-    GET: async (req: Request) => {
-      try {
-        const url = new URL(req.url);
-        const parts = url.pathname.split("/").filter(Boolean);
-        const sessionId = parts[2];
-        const resource = parts[3];
-
-        if (!sessionId) {
-          return Response.json({ error: "Missing sessionId" }, { status: 400 });
-        }
-
-        if (resource === "result") {
-          const result = await runtime.runPromise(reviewSessions.getResult(sessionId));
-          if (!result) {
-            return new Response(null, { status: 204 });
-          }
-          return Response.json(result);
-        }
-
-        if (resource === "commits") {
-          const session = await runtime.runPromise(reviewSessions.getSession(sessionId));
-          if (!session) {
-            return Response.json({ error: "Session not found" }, { status: 404 });
-          }
-
-          const repoRoot = session.repoRoot ?? session.cwd;
-          if (!repoRoot) {
-            return Response.json({ error: "Session has no repoRoot/cwd" }, { status: 400 });
-          }
-
-          const { stdout, stderr, exitCode } = await runCommand("git", [
-            "-C",
-            repoRoot,
-            "log",
-            "--max-count=100",
-            "--pretty=format:%H%x00%h%x00%s",
-          ]);
-          if (exitCode !== 0) {
-            return Response.json({ error: stderr || "Failed to list commits" }, { status: 500 });
-          }
-
-          return Response.json({
-            commits: stdout
-              .split("\n")
-              .filter(Boolean)
-              .map((line) => {
-                const [sha, shortSha, subject] = line.split("\0");
-                return { sha, shortSha, subject };
-              }),
-          });
-        }
-
-        if (resource === "diff") {
-          const baseSha = url.searchParams.get("baseSha");
-          const session = await runtime.runPromise(reviewSessions.getSession(sessionId));
-          if (!session) {
-            return Response.json({ error: "Session not found" }, { status: 404 });
-          }
-
-          const repoRoot = session.repoRoot ?? session.cwd;
-          if (!repoRoot || !baseSha || !/^[0-9a-fA-F]{7,40}$/.test(baseSha)) {
-            return Response.json({ error: "Missing or invalid baseSha" }, { status: 400 });
-          }
-
-          const head = await runCommand("git", ["-C", repoRoot, "rev-parse", "HEAD"]);
-          if (head.exitCode !== 0) {
-            return Response.json(
-              { error: head.stderr || "Failed to resolve HEAD" },
-              { status: 500 },
-            );
-          }
-          const headSha = head.stdout.trim();
-
-          const diff = await runCommand("git", ["-C", repoRoot, "diff", baseSha, headSha]);
-          if (diff.exitCode !== 0) {
-            return Response.json({ error: diff.stderr || "Failed to build diff" }, { status: 500 });
-          }
-
-          return Response.json({ rawPatch: diff.stdout, headSha });
-        }
-
-        if (resource === "file-content") {
-          return manualSourceResponse(url.searchParams, sessionId, {
-            session: (id) => runtime.runPromise(reviewSessions.getSession(id)),
-            prUrl: (id) => runtime.runPromise(prContext.getPrUrlBySessionId(id)),
-            sessionScope: (id) => runtime.runPromise(prContext.getSessionScope(id)),
-            git: (args) => runCommand("git", args),
-            readFile: (absolutePath) => readFile(absolutePath, "utf8"),
-            prRefs: (prUrl) =>
-              runtime.runPromise(
-                Effect.all([gh.getBaseSha(prUrl), gh.getHeadSha(prUrl)], { concurrency: 2 }),
-              ),
-            prInfo: (prUrl) => runtime.runPromise(gh.getPrInfo(prUrl)),
-            remoteContent: (input) => runtime.runPromise(gh.getFileContent(input)),
-          });
-        }
-
-        if (resource) {
-          return Response.json({ error: "Not found" }, { status: 404 });
-        }
-
-        const session = await runtime.runPromise(reviewSessions.getSession(sessionId));
-        if (!session) {
-          return Response.json({ error: "Session not found" }, { status: 404 });
-        }
-
-        const prUrl = await runtime.runPromise(prContext.getPrUrlBySessionId(sessionId));
-
-        return Response.json({
-          ...session,
-          prUrl,
-        });
-      } catch (error) {
-        return Response.json({ error: getErrorMessage(error) }, { status: 500 });
-      }
-    },
-
-    POST: async (req: Request) => {
-      try {
-        const url = new URL(req.url);
-        const parts = url.pathname.split("/").filter(Boolean);
-        const sessionId = parts[2];
-        const resource = parts[3];
-
-        if (!sessionId || (resource !== "result" && resource !== "presence")) {
-          return Response.json({ error: "Not found" }, { status: 404 });
-        }
-
-        const session = await runtime.runPromise(reviewSessions.getSession(sessionId));
-        if (!session) {
-          return Response.json({ error: "Session not found" }, { status: 404 });
-        }
-
-        if (resource === "presence") {
-          const body = (await req.json()) as { viewerId?: unknown; active?: unknown };
-          if (
-            typeof body.viewerId !== "string" ||
-            !/^[a-zA-Z0-9-]{1,80}$/.test(body.viewerId) ||
-            typeof body.active !== "boolean"
-          ) {
-            return Response.json({ error: "Invalid review presence" }, { status: 400 });
-          }
-          await runtime.runPromise(
-            reviewSessions.updatePresence(sessionId, body.viewerId, body.active),
-          );
-          return Response.json({ ok: true });
-        }
-
-        const body = (await req.json()) as {
-          approved?: boolean;
-          feedback?: string;
-          annotations?: ReviewSessionAnnotation[];
-        };
-
-        if (typeof body.approved !== "boolean") {
-          return Response.json({ error: "Missing approved boolean" }, { status: 400 });
-        }
-
-        const result = await runtime.runPromise(
-          reviewSessions.submitResult(sessionId, {
-            mode: session.mode,
-            approved: body.approved,
-            feedback: body.feedback ?? "",
-            annotations: body.annotations ?? [],
-          }),
-        );
-
-        return Response.json(result, { status: 201 });
-      } catch (error) {
-        return Response.json({ error: getErrorMessage(error) }, { status: 500 });
-      }
-    },
-  },
+  ...createSessionRoutes({ gh, prContext, reviewSessions, runtime }),
 });
 
 // =============================================================================
@@ -827,7 +318,7 @@ const main = Effect.gen(function* () {
     Effect.forkScoped,
   );
 
-  const app = createApp(logRoutes(createRoutes({ gh, prContext, reviewSessions })));
+  const app = createApp(logRoutes(createRoutes({ gh, prContext, reviewSessions }), requireApiAuth));
 
   // Local-first: avoid exposing an API that can shell out to `gh` on the LAN by default.
   const host = process.env.API_HOST ?? "127.0.0.1";
