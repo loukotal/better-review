@@ -70,6 +70,7 @@ interface Props {
   onResolveThread?: (threadId: string, resolved: boolean) => Promise<unknown>;
   onDismissAiAnnotation?: (annotationId: string) => void;
   onCreateFindingComment?: (annotation: Annotation) => void;
+  onAskAboutAnnotation?: (annotation: Annotation) => void;
   onCommentDraftChange?: (filePath: string, hasDraft: boolean) => void;
   settings: DiffSettings;
   onFilesLoaded?: (files: FileDiffMetadata[]) => void;
@@ -414,6 +415,7 @@ export function DiffViewer(props: Props) {
                   onResolveThread={props.onResolveThread}
                   onDismissAiAnnotation={props.onDismissAiAnnotation}
                   onCreateFindingComment={props.onCreateFindingComment}
+                  onAskAboutAnnotation={props.onAskAboutAnnotation}
                   onCommentDraftChange={(hasDraft) =>
                     props.onCommentDraftChange?.(file.name, hasDraft)
                   }

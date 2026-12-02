@@ -28,6 +28,7 @@ import { Button, Checkbox, IconButton, PanelHeader, Textarea, MessageForm } from
 import type { DiffTheme } from "./diff/types";
 import { useStreamingChat, type ToolCall } from "./hooks/useStreamingChat";
 import { SpinnerIcon } from "./icons/spinner-icon";
+import { annotationQuestionDraft } from "./lib/annotation-question";
 import { type SourceSelection, type SelectionChatController } from "./lib/ask-ai-selection";
 import {
   availableReviewOrder,
@@ -96,6 +97,8 @@ interface ChatPanelProps {
   /** Wait for App to verify the displayed PR revision, including cached opens. */
   initialReviewOrderReady?: boolean;
   onAnnotationsReceived?: (annotations: Annotation[]) => void;
+  /** A new request object puts a quoted finding into the input; App bumps it from the diff. */
+  askAboutAnnotation?: { annotation: Annotation };
   onCreateFindingComment?: (annotation: Annotation, sessionId: string, ref?: string | null) => void;
   onSelectionSourceNavigate?: (selection: SelectionSourceContext, sessionId: string) => void;
   reviewMode?: "full" | "commit";
@@ -135,6 +138,24 @@ function loadSte100Preference(): boolean {
 
 export function ChatPanel(props: ChatPanelProps) {
   const [input, setInput] = createSignal("");
+  let inputRef: HTMLTextAreaElement | undefined;
+  const askAbout = (annotation: Annotation) => {
+    setInput((current) => annotationQuestionDraft(annotation, current));
+    // A closed chat panel opens in the same click; it can take focus only once visible.
+    requestAnimationFrame(() => {
+      if (!inputRef) return;
+      inputRef.focus();
+      inputRef.setSelectionRange(inputRef.value.length, inputRef.value.length);
+      inputRef.scrollTop = inputRef.scrollHeight;
+    });
+  };
+  createEffect(
+    on(
+      () => props.askAboutAnnotation,
+      (request) => request && askAbout(request.annotation),
+      { defer: true },
+    ),
+  );
   const [linkNotice, setLinkNotice] = createSignal<string | null>(null);
   const [sendingSelection, setSendingSelection] = createSignal(false);
   const [modelReady, setModelReady] = createSignal(false);
@@ -1006,6 +1027,7 @@ export function ChatPanel(props: ChatPanelProps) {
               ).annotation
             }
             onNavigate={(file, line) => handleFileClick(file, line, segmentProps.revision)}
+            onAsk={askAbout}
             onCreateComment={(annotation) => {
               const sid = sessionId();
               if (sid) {
@@ -1637,6 +1659,9 @@ export function ChatPanel(props: ChatPanelProps) {
         <MessageForm onSubmit={sendMessage}>
           <div class="flex flex-col gap-2">
             <Textarea
+              ref={(element) => {
+                inputRef = element;
+              }}
               value={input()}
               onInput={(e) => setInput(e.currentTarget.value)}
               onKeyDown={(e) => {

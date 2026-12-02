@@ -14,6 +14,7 @@ interface AnnotationBlockProps {
   annotation: Annotation;
   onNavigate: (file: string, line: number) => void;
   onCreateComment?: (annotation: Annotation) => void;
+  onAsk?: (annotation: Annotation) => void;
 }
 
 type MessagePart = { type: "text"; text: string } | { type: "file"; file: string; line?: number };
@@ -148,6 +149,19 @@ export const AnnotationBlock: Component<AnnotationBlockProps> = (props) => {
           </button>
         </div>
         <div class="flex shrink-0 items-center gap-1">
+          <Show when={props.onAsk}>
+            <button
+              type="button"
+              class="rounded px-1 py-1 text-xs text-text-muted hover:text-text"
+              title="Ask the review assistant about this finding"
+              onClick={(event) => {
+                event.stopPropagation();
+                props.onAsk?.(props.annotation);
+              }}
+            >
+              Ask
+            </button>
+          </Show>
           <Show when={props.onCreateComment}>
             <button
               type="button"

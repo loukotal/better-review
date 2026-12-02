@@ -328,6 +328,12 @@ const AppContent: Component = () => {
   const [compactLayout, setCompactLayout] = createSignal(false);
   const [panelVisibility, setPanelVisibility] =
     createSignal<PanelVisibility>(loadPanelVisibility());
+  const [askAboutAnnotation, setAskAboutAnnotation] = createSignal<{ annotation: Annotation }>();
+  const askAbout = (annotation: Annotation) => {
+    if (focusMode()) toggleFocusMode();
+    if (!panelVisibility().chat) togglePanel("chat");
+    setAskAboutAnnotation({ annotation });
+  };
   const togglePanel = (panel: keyof PanelVisibility) => {
     const opening = !panelVisibility()[panel];
     const newVisibility =
@@ -1579,6 +1585,7 @@ const AppContent: Component = () => {
           <Show when={diff() !== null}>
             <ChatPanel
               hidden={!changesActive() || !panelVisibility().chat || focusMode()}
+              askAboutAnnotation={askAboutAnnotation()}
               selectionScope={selectionScope()}
               interactions={interactions}
               onSelectionController={setSelectionController}
@@ -1774,6 +1781,7 @@ const AppContent: Component = () => {
                     onDeleteComment={deleteComment}
                     onResolveThread={resolveThread}
                     onDismissAiAnnotation={dismissAiAnnotation}
+                    onAskAboutAnnotation={askAbout}
                     settings={settings()}
                     repoOwner={prInfo()?.owner}
                     repoName={prInfo()?.repo}

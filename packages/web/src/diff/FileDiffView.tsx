@@ -103,6 +103,7 @@ interface FileDiffViewProps {
   onResolveThread?: (threadId: string, resolved: boolean) => Promise<unknown>;
   onDismissAiAnnotation?: (annotationId: string) => void;
   onCreateFindingComment?: (annotation: Annotation) => void;
+  onAskAboutAnnotation?: (annotation: Annotation) => void;
   onCommentDraftChange?: (hasDraft: boolean) => void;
   settings: DiffSettings;
   highlightedLine?: { line: number; side?: "LEFT" | "RIGHT" };
@@ -989,6 +990,7 @@ export function FileDiffView(props: FileDiffViewProps) {
             annotation: metadata.annotation,
             onDismiss: props.onDismissAiAnnotation,
             onCreateComment: props.onCreateFindingComment,
+            onAsk: props.onAskAboutAnnotation,
           });
           disposeList.push(dispose);
         } else if (metadata.type === "pending") {

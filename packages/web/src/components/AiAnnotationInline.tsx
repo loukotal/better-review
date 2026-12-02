@@ -10,6 +10,7 @@ export interface AiAnnotationInlineProps {
   annotation: Annotation;
   onDismiss?: (annotationId: string) => void;
   onCreateComment?: (annotation: Annotation) => void;
+  onAsk?: (annotation: Annotation) => void;
   onNavigate?: (file: string, line?: number) => void;
 }
 
@@ -203,6 +204,20 @@ export const AiAnnotationInline: Component<AiAnnotationInlineProps> = (props) =>
             >
               {copied() ? <CheckIcon /> : <CopyIcon />}
             </IconButton>
+            <Show when={props.onAsk}>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                title="Ask the review assistant about this finding"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  props.onAsk?.(props.annotation);
+                }}
+              >
+                Ask
+              </Button>
+            </Show>
             <Show when={props.onCreateComment}>
               <Button
                 type="button"
