@@ -11,92 +11,21 @@ import {
   type Component,
 } from "solid-js";
 
-import type { ProjectBoard, ProjectBoardItem } from "@better-review/shared";
-
 import { ReviewSettings } from "../components/ReviewSettings";
 import { ThemeToggle } from "../components/ThemeToggle";
-import { Badge, Button, Card, Select, TextInput } from "../design-system";
-import { CheckIcon } from "../icons/check-icon";
-import { CircleIcon } from "../icons/circle-icon";
-import { ExternalLinkIcon } from "../icons/external-link-icon";
+import { Badge, Button, Select, TextInput } from "../design-system";
 import { SpinnerIcon } from "../icons/spinner-icon";
 import { parseMarkdown } from "../lib/markdown";
 import { api, queryClient, queryKeys } from "../lib/query";
-
-type KanbanCardStyle = "readable" | "compact" | "split";
-
-interface QueuedMove {
-  owner: string;
-  number: number;
-  itemId: string;
-  statusOptionId: string | null;
-  projectId?: string;
-  statusFieldId?: string;
-}
-
-const getTypeBadgeVariant = (type: string | null | undefined): "accent" | "warning" | "neutral" => {
-  const normalized = (type ?? "").toLowerCase();
-  if (normalized.includes("pullrequest")) return "accent";
-  if (normalized.includes("draft")) return "warning";
-  return "neutral";
-};
-
-const isDoneStatus = (status: string | null): boolean => {
-  const normalized = (status ?? "").toLowerCase();
-  return ["done", "closed", "complete", "completed", "merged", "shipped"].some((keyword) =>
-    normalized.includes(keyword),
-  );
-};
-
-const statusIconClass = (status: string | null): string => {
-  const normalized = (status ?? "").toLowerCase();
-  if (isDoneStatus(status)) return "text-success";
-  if (["blocked", "stuck"].some((keyword) => normalized.includes(keyword))) return "text-warning";
-  if (["progress", "review", "qa"].some((keyword) => normalized.includes(keyword))) {
-    return "text-accent";
-  }
-  return "text-text-faint";
-};
-
-const getStatusBadgeVariant = (
-  status: string | null,
-): "neutral" | "success" | "warning" | "accent" => {
-  const normalized = (status ?? "").toLowerCase();
-  if (isDoneStatus(status)) return "success";
-  if (["blocked", "stuck"].some((keyword) => normalized.includes(keyword))) return "warning";
-  if (["progress", "review", "qa"].some((keyword) => normalized.includes(keyword))) return "accent";
-  return "neutral";
-};
-
-const parseRepositoryContext = (
-  repository: string | null | undefined,
-): { owner: string; repo: string } | null => {
-  if (!repository) return null;
-  const [owner, repo] = repository.split("/");
-  if (!owner || !repo) return null;
-  return { owner, repo };
-};
-
-const isRateLimitError = (error: unknown): boolean => {
-  const message = error instanceof Error ? error.message : String(error);
-  return /rate limit/i.test(message) || /API rate limit already exceeded/i.test(message);
-};
-
-const formatResetAt = (resetAt: string | null | undefined): string | null => {
-  if (!resetAt) return null;
-  const date = new Date(resetAt);
-  if (Number.isNaN(date.getTime())) return null;
-  return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-};
-
-const formatTargetWeekBadgeText = (targetWeek: string): string => {
-  const trimmed = targetWeek.trim();
-  const withoutPrefix = trimmed.replace(/^target\s*week\s*:?\s*/i, "").trim();
-  if (withoutPrefix.length > 0 && withoutPrefix.length < trimmed.length) {
-    return `TW ${withoutPrefix}`;
-  }
-  return `TW ${trimmed}`;
-};
+import { ItemDetailPanel } from "./kanban/ItemDetailPanel";
+import {
+  formatResetAt,
+  parseRepositoryContext,
+  type KanbanCardStyle,
+  type QueuedMove,
+} from "./kanban/kanban-helpers";
+import { KanbanCard } from "./kanban/KanbanCard";
+import { useProjectMoves } from "./kanban/useProjectMoves";
 
 const KanbanPage: Component = () => {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -111,7 +40,6 @@ const KanbanPage: Component = () => {
   const [ownerInput, setOwnerInput] = createSignal(ownerFromUrl());
   const [owner, setOwner] = createSignal(ownerFromUrl());
   const [selectedProjectNumber, setSelectedProjectNumber] = createSignal<number | null>(null);
-  const [movingItemId, setMovingItemId] = createSignal<string | null>(null);
   const [dragOverColumn, setDragOverColumn] = createSignal<string | null>(null);
   const [selectedRepo, setSelectedRepo] = createSignal("");
   const [selectedAssignee, setSelectedAssignee] = createSignal("");
@@ -120,7 +48,6 @@ const KanbanPage: Component = () => {
   const [showFilters, setShowFilters] = createSignal(false);
   const [selectedItemId, setSelectedItemId] = createSignal<string | null>(null);
   const [pendingMoves, setPendingMoves] = createSignal<QueuedMove[]>([]);
-  const [isFlushingQueue, setIsFlushingQueue] = createSignal(false);
   const [error, setError] = createSignal<string | null>(null);
 
   createEffect(() => {
@@ -342,155 +269,17 @@ const KanbanPage: Component = () => {
     return remaining === null ? true : remaining > 0;
   });
 
-  const enqueueMove = (move: QueuedMove) => {
-    setPendingMoves((current) => {
-      const withoutSameItem = current.filter((queued) => queued.itemId !== move.itemId);
-      return [...withoutSameItem, move];
-    });
-  };
-
-  const flushOneQueuedMove = async () => {
-    if (isFlushingQueue()) return;
-    if (!hasGraphqlQuota()) return;
-
-    const next = pendingMoves()[0];
-    if (!next) return;
-
-    setIsFlushingQueue(true);
-    setMovingItemId(next.itemId);
-
-    try {
-      await api.moveProjectItem(
-        next.owner,
-        next.number,
-        next.itemId,
-        next.statusOptionId,
-        next.projectId,
-        next.statusFieldId,
-      );
-      setPendingMoves((current) => current.slice(1));
-      setError(null);
-    } catch (err) {
-      if (isRateLimitError(err)) {
-        setError("GraphQL quota exhausted. Pending moves will auto-apply after reset.");
-      } else {
-        setPendingMoves((current) => current.slice(1));
-        setError(err instanceof Error ? err.message : "Failed to apply queued move");
-      }
-    } finally {
-      setMovingItemId(null);
-      setIsFlushingQueue(false);
-      void quotaQuery.refetch();
-    }
-  };
-
-  createEffect(() => {
-    if (pendingMoves().length === 0) return;
-    if (!hasGraphqlQuota()) return;
-    if (isFlushingQueue()) return;
-    void flushOneQueuedMove();
+  const { movingItemId, moveItem } = useProjectMoves({
+    owner,
+    selectedProjectNumber,
+    boardItemQuery,
+    hasGraphqlQuota,
+    pendingMoves,
+    setPendingMoves,
+    setError,
+    setDragOverColumn,
+    refetchQuota: () => quotaQuery.refetch(),
   });
-
-  const moveItem = async (item: ProjectBoardItem, targetStatusOptionId: string | null) => {
-    const number = selectedProjectNumber();
-    if (!number) return;
-
-    const boardKey = queryKeys.projects.board(owner(), number, boardItemQuery());
-    const currentBoard = queryClient.getQueryData<ProjectBoard>(boardKey);
-
-    if (currentBoard) {
-      const sourceColumn = currentBoard.columns.find((column) =>
-        column.items.some((candidate) => candidate.id === item.id),
-      );
-      if (sourceColumn?.id === targetStatusOptionId) {
-        setDragOverColumn(null);
-        return;
-      }
-    }
-
-    setError(null);
-    setMovingItemId(item.id);
-
-    const previousBoard = queryClient.getQueryData<ProjectBoard>(boardKey) ?? null;
-
-    if (previousBoard) {
-      const targetColumn =
-        previousBoard.columns.find((column) => column.id === targetStatusOptionId) ?? null;
-
-      queryClient.setQueryData<ProjectBoard>(boardKey, (board) => {
-        if (!board) return board;
-
-        const optimisticItem: ProjectBoardItem = {
-          ...item,
-          status: targetStatusOptionId === null ? null : (targetColumn?.name ?? item.status),
-        };
-
-        const nextColumns = board.columns.map((column) => ({
-          ...column,
-          items: column.items.filter((candidate) => candidate.id !== item.id),
-        }));
-
-        const targetIndex = nextColumns.findIndex((column) => column.id === targetStatusOptionId);
-        if (targetIndex >= 0) {
-          const target = nextColumns[targetIndex];
-          nextColumns[targetIndex] = {
-            ...target,
-            items: [optimisticItem, ...target.items],
-          };
-        }
-
-        return {
-          ...board,
-          columns: nextColumns,
-        };
-      });
-    }
-
-    const movePayload: QueuedMove = {
-      owner: owner(),
-      number,
-      itemId: item.id,
-      statusOptionId: targetStatusOptionId,
-      projectId: currentBoard?.project.id,
-      statusFieldId: currentBoard?.statusField?.id,
-    };
-
-    if (!hasGraphqlQuota()) {
-      enqueueMove(movePayload);
-      setError("GraphQL quota exhausted. Move queued and will auto-apply after reset.");
-      setMovingItemId(null);
-      setDragOverColumn(null);
-      return;
-    }
-
-    try {
-      await api.moveProjectItem(
-        movePayload.owner,
-        movePayload.number,
-        movePayload.itemId,
-        movePayload.statusOptionId,
-        movePayload.projectId,
-        movePayload.statusFieldId,
-      );
-
-      setError(null);
-      setMovingItemId(null);
-      setDragOverColumn(null);
-      void quotaQuery.refetch();
-    } catch (err) {
-      if (isRateLimitError(err)) {
-        enqueueMove(movePayload);
-        setError("GraphQL quota exhausted. Move queued and will auto-apply after reset.");
-      } else {
-        if (previousBoard) {
-          queryClient.setQueryData(boardKey, previousBoard);
-        }
-        setError(err instanceof Error ? err.message : "Failed to move item");
-      }
-      setMovingItemId(null);
-      setDragOverColumn(null);
-    }
-  };
 
   const handleDrop = async (columnId: string | null, event: DragEvent) => {
     event.preventDefault();
@@ -804,120 +593,13 @@ const KanbanPage: Component = () => {
                           >
                             <For each={column.items}>
                               {(item) => (
-                                <Card
-                                  draggable={movingItemId() !== item.id}
-                                  onClick={() => setSelectedItemId(item.id)}
-                                  onDragStart={(e) => {
-                                    e.dataTransfer?.setData(
-                                      "application/x-better-review-project-item",
-                                      JSON.stringify({ itemId: item.id }),
-                                    );
-                                    e.dataTransfer!.effectAllowed = "move";
-                                  }}
-                                  variant={cardStyleConfig().cardVariant}
-                                  padding={cardStyleConfig().padding}
-                                  interactive
-                                  class={`text-sm group cursor-grab active:cursor-grabbing bg-bg-surface ${
-                                    cardStyleConfig().rootClass
-                                  } ${
-                                    movingItemId() === item.id ? "opacity-50" : ""
-                                  } ${selectedItemId() === item.id ? "border-accent" : ""}`}
-                                >
-                                  <div
-                                    class={`flex items-center justify-between gap-2 ${
-                                      cardStyleConfig().headerClass
-                                    }`}
-                                  >
-                                    <div class="flex items-center gap-2 flex-wrap">
-                                      <Show
-                                        when={isDoneStatus(item.status)}
-                                        fallback={
-                                          <CircleIcon
-                                            size={12}
-                                            class={statusIconClass(item.status)}
-                                          />
-                                        }
-                                      >
-                                        <CheckIcon size={12} class={statusIconClass(item.status)} />
-                                      </Show>
-                                      <Badge variant={getTypeBadgeVariant(item.content?.type)}>
-                                        {item.content?.type ?? "Item"}
-                                      </Badge>
-                                      <Badge variant={getStatusBadgeVariant(item.status)}>
-                                        {item.status ?? "No status"}
-                                      </Badge>
-                                    </div>
-
-                                    <div class="flex items-center gap-1">
-                                      <Show when={movingItemId() === item.id}>
-                                        <SpinnerIcon size={12} class="animate-spin text-accent" />
-                                      </Show>
-                                      <Show when={item.content?.url}>
-                                        <a
-                                          href={item.content!.url!}
-                                          target="_blank"
-                                          rel="noopener noreferrer"
-                                          onClick={(e) => e.stopPropagation()}
-                                          class="inline-flex items-center justify-center text-text-faint hover:text-accent transition-colors"
-                                          aria-label="Open item on GitHub"
-                                          title="Open on GitHub"
-                                        >
-                                          <ExternalLinkIcon size={13} />
-                                        </a>
-                                      </Show>
-                                    </div>
-                                  </div>
-
-                                  <div class={cardStyleConfig().titleClass}>
-                                    {item.content?.title ?? "Untitled"}
-                                  </div>
-
-                                  <div class={cardStyleConfig().metaClass}>
-                                    <Show when={item.content?.repository}>
-                                      <span>{item.content?.repository}</span>
-                                    </Show>
-                                    <Show when={item.content?.number}>
-                                      <span>#{item.content?.number}</span>
-                                    </Show>
-                                  </div>
-
-                                  <div
-                                    class={`flex items-center gap-1.5 flex-wrap ${cardStyleConfig().footerClass}`}
-                                  >
-                                    <Show when={item.targetWeek}>
-                                      {(targetWeek) => (
-                                        <Badge
-                                          variant="accent"
-                                          class="text-[0.6875rem]"
-                                          title="Target week"
-                                        >
-                                          {formatTargetWeekBadgeText(targetWeek())}
-                                        </Badge>
-                                      )}
-                                    </Show>
-                                    <Show
-                                      when={(item.assignees?.length ?? 0) > 0}
-                                      fallback={
-                                        <span class="text-[0.6875rem] text-text-faint">
-                                          Unassigned
-                                        </span>
-                                      }
-                                    >
-                                      <For each={item.assignees?.slice(0, 3) ?? []}>
-                                        {(assignee) => (
-                                          <Badge variant="neutral" class="text-[0.6875rem]">
-                                            @{assignee}
-                                          </Badge>
-                                        )}
-                                      </For>
-                                      <Show when={(item.assignees?.length ?? 0) > 3}>
-                                        <Badge variant="neutral" class="text-[0.6875rem]">
-                                          +{(item.assignees?.length ?? 0) - 3}
-                                        </Badge>
-                                      </Show>
-                                    </Show>
-                                  </div>
-                                </Card>
+                                <KanbanCard
+                                  item={item}
+                                  styleConfig={cardStyleConfig()}
+                                  moving={movingItemId() === item.id}
+                                  selected={selectedItemId() === item.id}
+                                  onSelect={() => setSelectedItemId(item.id)}
+                                />
                               )}
                             </For>
                           </Show>
@@ -933,119 +615,14 @@ const KanbanPage: Component = () => {
 
         <Show when={selectedItem()}>
           {(item) => (
-            <aside class="w-[380px] h-full border-l border-border bg-bg-surface p-4 overflow-y-auto space-y-4">
-              <div class="flex items-start justify-between gap-3">
-                <div>
-                  <p class="text-xs text-text-muted font-medium">Item details</p>
-                  <h2 class="text-base text-text mt-1">{item().content?.title ?? "Untitled"}</h2>
-                </div>
-                <Button variant="ghost" size="xs" onClick={() => setSelectedItemId(null)}>
-                  Close
-                </Button>
-              </div>
-
-              <div class="flex items-center gap-2 flex-wrap">
-                <Badge variant={getTypeBadgeVariant(item().content?.type)}>
-                  {item().content?.type ?? "Item"}
-                </Badge>
-                <Badge variant={getStatusBadgeVariant(item().status)}>
-                  {item().status ?? "No status"}
-                </Badge>
-                <Show when={item().targetWeek}>
-                  {(targetWeek) => (
-                    <Badge variant="accent">{formatTargetWeekBadgeText(targetWeek())}</Badge>
-                  )}
-                </Show>
-              </div>
-
-              <Card padding="md" variant="subtle" class="space-y-3 bg-bg">
-                <div class="text-xs text-text-faint">Assignees</div>
-                <div class="flex items-center gap-1.5 flex-wrap">
-                  <Show
-                    when={(item().assignees?.length ?? 0) > 0}
-                    fallback={<span class="text-sm text-text-faint">Unassigned</span>}
-                  >
-                    <For each={item().assignees ?? []}>
-                      {(assignee) => <Badge variant="neutral">@{assignee}</Badge>}
-                    </For>
-                  </Show>
-                </div>
-              </Card>
-
-              <Card padding="md" variant="subtle" class="space-y-3 bg-bg">
-                <div class="text-xs text-text-faint">Metadata</div>
-                <div class="space-y-1 text-sm text-text-faint">
-                  <Show when={item().content?.repository}>
-                    <div>
-                      Repository: <span class="text-text">{item().content?.repository}</span>
-                    </div>
-                  </Show>
-                  <Show when={item().content?.number}>
-                    <div>
-                      Number: <span class="text-text">#{item().content?.number}</span>
-                    </div>
-                  </Show>
-                  <Show when={item().targetWeek}>
-                    {(targetWeek) => (
-                      <div class="flex items-center gap-2">
-                        <Badge variant="accent">{formatTargetWeekBadgeText(targetWeek())}</Badge>
-                      </div>
-                    )}
-                  </Show>
-                  <div>
-                    Item ID: <span class="text-text break-all">{item().id}</span>
-                  </div>
-                </div>
-              </Card>
-
-              <Card padding="md" variant="subtle" class="space-y-3 bg-bg">
-                <div class="text-xs text-text-faint">Description</div>
-                <Show
-                  when={selectedItemBodyHtml().length > 0}
-                  fallback={<div class="text-sm text-text-faint">No description provided.</div>}
-                >
-                  <div class="typeset text-sm text-text" innerHTML={selectedItemBodyHtml()} />
-                </Show>
-              </Card>
-
-              <Card padding="md" variant="subtle" class="space-y-3 bg-bg">
-                <div class="text-xs text-text-faint">Move item</div>
-                <div class="flex items-center gap-1.5 flex-wrap">
-                  <For each={boardQuery.data?.statusField?.options ?? []}>
-                    {(option) => (
-                      <Button
-                        size="xs"
-                        variant={item().status === option.name ? "primary" : "secondary"}
-                        disabled={movingItemId() === item().id}
-                        onClick={() => moveItem(item(), option.id)}
-                      >
-                        {option.name}
-                      </Button>
-                    )}
-                  </For>
-                  <Button
-                    size="xs"
-                    variant={item().status === null ? "primary" : "secondary"}
-                    disabled={movingItemId() === item().id}
-                    onClick={() => moveItem(item(), null)}
-                  >
-                    No status
-                  </Button>
-                </div>
-              </Card>
-
-              <Show when={item().content?.url}>
-                <a
-                  href={item().content!.url!}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  class="inline-flex items-center gap-2 text-sm text-accent hover:underline"
-                >
-                  <ExternalLinkIcon size={14} />
-                  Open on GitHub
-                </a>
-              </Show>
-            </aside>
+            <ItemDetailPanel
+              item={item()}
+              bodyHtml={selectedItemBodyHtml()}
+              statusOptions={boardQuery.data?.statusField?.options ?? []}
+              moving={movingItemId() === item().id}
+              onClose={() => setSelectedItemId(null)}
+              onMove={moveItem}
+            />
           )}
         </Show>
       </main>
