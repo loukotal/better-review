@@ -71,6 +71,7 @@ export async function mountAppFixture(
     "prs.list": { prs: [] },
     "commentFeed.list": { items: [], repositories: [], unreadCount: 0, totalCount: 0 },
     "commentFeed.unreadCount": { unreadCount: 0 },
+    "commentFeed.refresh": { ok: true },
     "prDetail.get": prDetailFixture(prUrl, headSha),
     "prDetail.refresh": prDetailFixture(prUrl, headSha),
     "prReview.getSession": { session: null, sessions: [], headSha },

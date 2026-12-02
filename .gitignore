@@ -34,10 +34,18 @@ report.[0-9]_.[0-9]_.[0-9]_.[0-9]_.json
 # Finder (MacOS) folder config
 .DS_Store
 
-# Runtime PR context for custom tools
-.opencode/.current-pr.json
-.opencode/package-lock.json
+# Local agent tooling and scratch space
+.agents/
+.pi/
+.opencode/
+.scratch/
+.pnpm-store/
+skills-lock.json
+.impeccable.md
 
-# Custom reviewer personality (local only)
-personality.md
+# Test output
 artifacts
+
+# Stray local files
+tmux-client-*.log
+_tmp_*

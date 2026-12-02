@@ -16,5 +16,6 @@
         "@typescript-eslint/no-explicit-any": "off"
       }
     }
-  ]
+  ],
+  "ignorePatterns": [".agents/**", ".pi/**", ".opencode/**", ".scratch/**", ".pnpm-store/**"]
 }

@@ -11,5 +11,6 @@
     "internalPattern": ["@better-review"],
     "newlinesBetween": true
   },
-  "experimentalSortPackageJson": true
+  "experimentalSortPackageJson": true,
+  "ignorePatterns": [".agents/**", ".pi/**", ".opencode/**", ".scratch/**", ".pnpm-store/**"]
 }
