@@ -65,6 +65,7 @@ test("Back return paths preserve list filters and reject external/non-list desti
     prListReturnPath("/?mine=1&repo=owner%2Frepo#queue"),
     "/?mine=1&repo=owner%2Frepo#queue",
   );
+  assert.equal(prListReturnPath("/feed"), "/feed");
   for (const value of [
     undefined,
     [],

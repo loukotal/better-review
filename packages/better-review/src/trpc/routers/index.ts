@@ -1,4 +1,5 @@
 import { router } from "../index";
+import { commentFeedRouter } from "./comment-feed";
 import { githubOutboxRouter } from "./github-outbox";
 import { modelsRouter } from "./models";
 import { prRouter } from "./pr";
@@ -11,6 +12,7 @@ import { sessionsRouter } from "./sessions";
 import { userRouter } from "./user";
 
 export const appRouter = router({
+  commentFeed: commentFeedRouter,
   githubOutbox: githubOutboxRouter,
   pr: prRouter,
   prDetail: prDetailRouter,
