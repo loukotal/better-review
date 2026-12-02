@@ -18,8 +18,7 @@ import { createAppUpdateControl } from "./app-update-control";
 import { runCommand } from "./command";
 import { startCommentFeedRuntime, stopCommentFeedRuntime } from "./comment-feed/runtime";
 import { corsMiddleware, getCorsHeaders, withCors } from "./cors";
-import { filterDiffByLineRange, type FileDiffMeta, type HunkInfo } from "./diff";
-import { GhService, type PrStatus } from "./gh/gh";
+import { GhService } from "./gh/gh";
 import { createGithubOutboxAdapter } from "./github-outbox/github";
 import { startGithubOutboxRuntime, stopGithubOutboxRuntime } from "./github-outbox/runtime";
 import { manualSourceResponse } from "./manual-source-route";
@@ -27,7 +26,7 @@ import { PrCheckoutService } from "./pr-checkout";
 import { getErrorMessage } from "./response";
 import { createReviewApp, startReviewRuntime, stopReviewRuntime } from "./review/runtime";
 import { runtime } from "./runtime";
-import { DiffCacheService, PrContextService, PrListCacheService } from "./state";
+import { PrContextService, PrListCacheService } from "./state";
 import { createContext } from "./trpc/context";
 import { appRouter } from "./trpc/routers";
 
@@ -218,12 +217,6 @@ function isPublicApiRequest(req: Request): boolean {
   if (req.method === "OPTIONS") return true;
   if (url.pathname === "/api/sessions/healthcheck") return true;
   if (req.method === "GET" && url.pathname.startsWith("/api/github-asset/")) return true;
-  if (
-    req.method === "GET" &&
-    (url.pathname === "/api/pr/metadata" || url.pathname === "/api/pr/file-diff")
-  ) {
-    return true;
-  }
   return false;
 }
 
@@ -443,22 +436,13 @@ stallChecker.unref();
 // Route Handlers
 // =============================================================================
 
-function parseOptionalPositiveInt(value: string | null): number | undefined {
-  if (value === null) return undefined;
-  if (value.trim() === "") return undefined;
-  const n = Number.parseInt(value, 10);
-  if (!Number.isFinite(n) || n <= 0) return undefined;
-  return n;
-}
-
 type RouteServices = {
   gh: GhService;
-  diffCache: DiffCacheService;
   prContext: PrContextService;
   reviewSessions: ReviewSessionService;
 };
 
-const createRoutes = ({ gh, diffCache, prContext, reviewSessions }: RouteServices) => ({
+const createRoutes = ({ gh, prContext, reviewSessions }: RouteServices) => ({
   // Proxy for GitHub assets (images/videos in PR descriptions)
   // This bypasses CORS/ORB issues by fetching through the server with auth
   "/api/github-asset/*": {
@@ -538,164 +522,6 @@ const createRoutes = ({ gh, diffCache, prContext, reviewSessions }: RouteService
       router: appRouter,
       createContext,
     }).then((response) => withCors(req, response));
-  },
-
-  // REST endpoint: /api/pr/file-diff (used by OpenCode pr_diff tool)
-  "/api/pr/file-diff": {
-    GET: async (req: Request) => {
-      const url = new URL(req.url);
-      const sessionId = url.searchParams.get("sessionId");
-      const file = url.searchParams.get("file");
-      const startLineRaw = url.searchParams.get("startLine");
-      const endLineRaw = url.searchParams.get("endLine");
-
-      if (!sessionId || !file) {
-        return Response.json({ error: "Missing sessionId or file" }, { status: 400 });
-      }
-
-      const startLine = parseOptionalPositiveInt(startLineRaw);
-      const endLine = parseOptionalPositiveInt(endLineRaw);
-      if (startLineRaw !== null && startLine === undefined) {
-        return Response.json({ error: "Invalid startLine" }, { status: 400 });
-      }
-      if (endLineRaw !== null && endLine === undefined) {
-        return Response.json({ error: "Invalid endLine" }, { status: 400 });
-      }
-      if (
-        startLine !== undefined &&
-        endLine !== undefined &&
-        Number.isFinite(startLine) &&
-        Number.isFinite(endLine) &&
-        startLine > endLine
-      ) {
-        return Response.json({ error: "startLine must be <= endLine" }, { status: 400 });
-      }
-
-      try {
-        const prUrl = (await runtime.runPromise(prContext.getPrUrlBySessionId(sessionId))) as
-          | string
-          | null;
-
-        if (!prUrl) {
-          return Response.json({ error: "Session not found. Load a PR first." }, { status: 404 });
-        }
-
-        const sessionScope = await runtime.runPromise(prContext.getSessionScope(sessionId));
-
-        const prDiffs = (await runtime.runPromise(
-          sessionScope.mode === "commit" && sessionScope.commitSha
-            ? diffCache.getOrFetchCommit(prUrl, sessionScope.commitSha)
-            : diffCache.get(prUrl),
-        )) as Map<string, FileDiffMeta> | null;
-
-        if (!prDiffs) {
-          return Response.json(
-            { error: "Diffs not cached. This shouldn't happen." },
-            { status: 500 },
-          );
-        }
-
-        const fileMeta = prDiffs.get(file);
-        if (!fileMeta) {
-          return Response.json({ error: `No diff found for file: ${file}` }, { status: 404 });
-        }
-
-        let diffOutput = fileMeta.diff;
-        if (startLine !== undefined || endLine !== undefined) {
-          diffOutput = filterDiffByLineRange(diffOutput, startLine, endLine);
-        }
-
-        return Response.json({ diff: diffOutput });
-      } catch (error) {
-        return Response.json({ error: getErrorMessage(error) }, { status: 500 });
-      }
-    },
-  },
-
-  // REST endpoint: /api/pr/metadata (used by OpenCode pr_metadata tool)
-  "/api/pr/metadata": {
-    GET: async (req: Request) => {
-      const url = new URL(req.url);
-      const sessionId = url.searchParams.get("sessionId");
-
-      if (!sessionId) {
-        return Response.json({ error: "Missing sessionId" }, { status: 400 });
-      }
-
-      try {
-        const prUrl = (await runtime.runPromise(prContext.getPrUrlBySessionId(sessionId))) as
-          | string
-          | null;
-
-        if (!prUrl) {
-          return Response.json({ error: "Session not found. Load a PR first." }, { status: 404 });
-        }
-
-        const sessionScope = await runtime.runPromise(prContext.getSessionScope(sessionId));
-
-        const diffEffect =
-          sessionScope.mode === "commit" && sessionScope.commitSha
-            ? diffCache.getOrFetchCommit(prUrl, sessionScope.commitSha)
-            : diffCache.get(prUrl);
-
-        // Fetch PR status and diffs in parallel
-        const [prStatus, prDiffs] = (await runtime.runPromise(
-          Effect.all([gh.getPrStatus(prUrl), diffEffect], {
-            concurrency: "unbounded",
-          }),
-        )) as [PrStatus, Map<string, FileDiffMeta> | null];
-
-        const fileStats: string[] = [];
-        const files: string[] = [];
-
-        if (prDiffs) {
-          for (const [f, fileMeta] of prDiffs) {
-            files.push(f);
-            const { totalAdded, totalRemoved, hunks } = fileMeta;
-            if (totalAdded + totalRemoved > 1000 && hunks.length > 0) {
-              const ranges = hunks
-                .map((h: HunkInfo) => `${h.newStart}-${h.newStart + h.newCount - 1}`)
-                .join(", ");
-              fileStats.push(`${f} +${totalAdded} -${totalRemoved} [hunks: ${ranges}]`);
-            } else {
-              fileStats.push(`${f} +${totalAdded} -${totalRemoved}`);
-            }
-          }
-        }
-
-        const match = prUrl.match(/github\.com\/([^/]+)\/([^/]+)\/pull\/(\d+)/);
-        const owner = match?.[1] ?? "unknown";
-        const repo = match?.[2] ?? "unknown";
-        const number = match?.[3] ?? "?";
-
-        const description = prStatus.body
-          ? prStatus.body.length > 500
-            ? prStatus.body.slice(0, 500) + "..."
-            : prStatus.body
-          : "(no description)";
-
-        const scopeLine =
-          sessionScope.mode === "commit" && sessionScope.commitSha
-            ? `Scope: commit ${sessionScope.commitSha.slice(0, 7)}\n`
-            : "Scope: full PR\n";
-
-        const metadata = `PR: ${owner}/${repo}#${number}
-Title: ${prStatus.title}
-Author: ${prStatus.author}
-State: ${prStatus.state}${prStatus.draft ? " (draft)" : ""}
-${scopeLine}
-
-Description:
-${description}
-
-Files (${files.length} changed):
-${fileStats.join("\n")}`;
-
-        return Response.json({ metadata });
-      } catch (error) {
-        return Response.json({ error: getErrorMessage(error) }, { status: 500 });
-      }
-    },
   },
 
   "/api/sessions/healthcheck": {
@@ -967,7 +793,6 @@ ${fileStats.join("\n")}`;
 const main = Effect.gen(function* () {
   // Get services from the shared runtime
   const gh = yield* GhService;
-  const diffCache = yield* DiffCacheService;
   const prContext = yield* PrContextService;
   const prListCache = yield* PrListCacheService;
   const reviewSessions = yield* ReviewSessionService;
@@ -1002,7 +827,7 @@ const main = Effect.gen(function* () {
     Effect.forkScoped,
   );
 
-  const app = createApp(logRoutes(createRoutes({ gh, diffCache, prContext, reviewSessions })));
+  const app = createApp(logRoutes(createRoutes({ gh, prContext, reviewSessions })));
 
   // Local-first: avoid exposing an API that can shell out to `gh` on the LAN by default.
   const host = process.env.API_HOST ?? "127.0.0.1";

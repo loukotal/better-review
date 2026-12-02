@@ -1214,5 +1214,3 @@ export function createGithubOutbox(options: {
   };
   return api;
 }
-
-export type BrowserGithubOutbox = ReturnType<typeof createGithubOutbox>;

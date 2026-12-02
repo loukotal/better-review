@@ -38,7 +38,6 @@ export interface SendMessageOptions {
   reviewMode?: "full" | "commit";
   commitSha?: string;
 }
-export const createConversationClient = createReviewClient;
 
 export function conversationSnapshotMessages(snapshot: {
   messages: ReviewMessage[];
@@ -86,9 +85,6 @@ export function conversationSnapshotState(snapshot: ReviewSnapshot) {
   const last = messages.at(-1);
   const live = snapshot.running && last?.role === "assistant" ? last : undefined;
   return { messages: live ? messages.slice(0, -1) : messages, live, running: snapshot.running };
-}
-export async function loadConversationMessages(id: string) {
-  return conversationSnapshotMessages(await createReviewClient(id).history());
 }
 
 function settlementMessage(settlement: ReviewSettlement): string | null {
@@ -331,8 +327,6 @@ export function useStreamingChat(
     isConnected,
     connectionStatus,
     lastHeartbeatAt,
-    upstreamStatus: () => (isConnected() ? ("Connected" as const) : ("Reconnecting" as const)),
-    subscriberCount: () => (isConnected() ? 1 : 0),
     isStreaming,
     compacting,
     awaitingFirstToken,

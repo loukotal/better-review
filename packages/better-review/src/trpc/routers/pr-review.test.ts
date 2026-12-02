@@ -50,12 +50,7 @@ test("selecting history keeps the saved revision; historical source references a
       ) as Effect.Effect<A, unknown>,
     ),
   );
-  const caller = prReviewRouter.createCaller({
-    gh: null,
-    opencode: null,
-    diffCache: null,
-    prContext: null,
-  });
+  const caller = prReviewRouter.createCaller({});
   const hydrated = await caller.selectSession({ prUrl: session.prUrl, sessionId: session.id });
   assert.equal(hydrated.sessionHeadSha, fixtureSession.headSha);
   assert.deepEqual(hydrated.sessionScope, {
@@ -167,12 +162,7 @@ test("automatic reviews coalesce busy launches while explicit creation always ma
       return { submissionId };
     },
   );
-  const caller = prReviewRouter.createCaller({
-    gh: null,
-    opencode: null,
-    diffCache: null,
-    prContext: null,
-  });
+  const caller = prReviewRouter.createCaller({});
   const model: ReviewModelIntent = {
     providerId: "openai-codex",
     modelId: "gpt-6.1-sol",
@@ -314,12 +304,7 @@ test("pull converts same-SHA commit scope, refreshes changed heads, and hydrates
     assert.ok(prompt.includes(`Previous revision: ${fixtureSession.headSha}`));
     return { submissionId: `new-request-${admissions}` };
   });
-  const caller = prReviewRouter.createCaller({
-    gh: null,
-    opencode: null,
-    diffCache: null,
-    prContext: null,
-  });
+  const caller = prReviewRouter.createCaller({});
   running = true;
   await assert.rejects(
     caller.pullLatest({ sessionId: session.id, prUrl: session.prUrl }),

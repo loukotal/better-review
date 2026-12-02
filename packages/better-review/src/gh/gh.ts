@@ -115,22 +115,6 @@ export interface AddReplyParams {
   body: string;
 }
 
-export interface EditCommentParams {
-  prUrl: string;
-  commentId: number;
-  body: string;
-}
-
-export interface DeleteCommentParams {
-  prUrl: string;
-  commentId: number;
-}
-
-export interface ApprovePrParams {
-  prUrl: string;
-  body?: string;
-}
-
 const PrStateSchema = Schema.Literals(["open", "closed", "merged"]);
 
 const CheckRunSchema = Schema.Struct({
@@ -440,17 +424,6 @@ export function decodeGithubReviewStatus(value: unknown, expectedHeadSha: string
   };
 }
 
-export interface ResolveThreadParams {
-  prUrl: string;
-  /** The GraphQL node_id of a comment in the thread */
-  threadNodeId: string;
-}
-
-export interface AddIssueCommentParams {
-  prUrl: string;
-  body: string;
-}
-
 export interface MoveProjectItemParams {
   owner: string;
   number: number;
@@ -468,14 +441,7 @@ interface GhCli {
   listComments: (prUrl: string) => Effect.Effect<readonly RawPRComment[], GhError, never>;
   listIssueComments: (prUrl: string) => Effect.Effect<readonly RawIssueComment[], GhError, never>;
   addComment: (params: AddCommentParams) => Effect.Effect<RawPRComment, GhError, never>;
-  addIssueComment: (
-    params: AddIssueCommentParams,
-  ) => Effect.Effect<RawIssueComment, GhError, never>;
   replyToComment: (params: AddReplyParams) => Effect.Effect<RawPRComment, GhError, never>;
-  editComment: (params: EditCommentParams) => Effect.Effect<RawPRComment, GhError, never>;
-  editIssueComment: (params: EditCommentParams) => Effect.Effect<RawIssueComment, GhError, never>;
-  deleteComment: (params: DeleteCommentParams) => Effect.Effect<void, GhError, never>;
-  deleteIssueComment: (params: DeleteCommentParams) => Effect.Effect<void, GhError, never>;
   getCurrentUser: () => Effect.Effect<string, GhError, never>;
   /** Get review thread node IDs and resolution state for a PR */
   getReviewThreads: (
@@ -485,9 +451,6 @@ interface GhCli {
     GhError,
     never
   >;
-  resolveThread: (params: ResolveThreadParams) => Effect.Effect<void, GhError, never>;
-  unresolveThread: (params: ResolveThreadParams) => Effect.Effect<void, GhError, never>;
-  approvePr: (params: ApprovePrParams) => Effect.Effect<void, GhError, never>;
   searchReviewRequested: () => Effect.Effect<readonly SearchedPr[], GhError, never>;
   listProjects: (owner: string) => Effect.Effect<readonly ProjectSummary[], GhError, never>;
   getProjectBoard: (
@@ -1155,31 +1118,6 @@ const ghCli: GhCli = {
       }),
     ),
 
-  addIssueComment: (params: AddIssueCommentParams) =>
-    Effect.gen(function* () {
-      const { owner, repo, number } = yield* getPrInfo(params.prUrl);
-
-      // Use the issues endpoint for top-level PR comments
-      const result = yield* runGh(
-        "api",
-        `repos/${owner}/${repo}/issues/${number}/comments`,
-        "-X",
-        "POST",
-        "-H",
-        "Accept: application/vnd.github+json",
-        "-f",
-        `body=${params.body}`,
-      );
-      return yield* parseJsonPreserve(IssueCommentSchema)(result);
-    }).pipe(
-      Effect.mapError((cause) => new GhError({ command: "addIssueComment", cause })),
-      Effect.withSpan("GhService.addIssueComment", {
-        attributes: {
-          prUrl: params.prUrl,
-        },
-      }),
-    ),
-
   addComment: (params: AddCommentParams) =>
     Effect.gen(function* () {
       const { owner, repo, number } = yield* getPrInfo(params.prUrl);
@@ -1268,94 +1206,6 @@ const ghCli: GhCli = {
       }),
     ),
 
-  editComment: (params: EditCommentParams) =>
-    Effect.gen(function* () {
-      const { owner, repo } = yield* getPrInfo(params.prUrl);
-
-      // Use gh api with field flag for the body
-      const result = yield* runGh(
-        "api",
-        `repos/${owner}/${repo}/pulls/comments/${params.commentId}`,
-        "-X",
-        "PATCH",
-        "-f",
-        `body=${params.body}`,
-      );
-      return yield* parseJsonPreserve(PRCommentSchema)(result);
-    }).pipe(
-      Effect.mapError((cause) => new GhError({ command: "editComment", cause })),
-      Effect.withSpan("GhService.editComment", {
-        attributes: {
-          prUrl: params.prUrl,
-          commentId: params.commentId,
-        },
-      }),
-    ),
-
-  deleteComment: (params: DeleteCommentParams) =>
-    Effect.gen(function* () {
-      const { owner, repo } = yield* getPrInfo(params.prUrl);
-
-      yield* runGh(
-        "api",
-        `repos/${owner}/${repo}/pulls/comments/${params.commentId}`,
-        "-X",
-        "DELETE",
-      );
-    }).pipe(
-      Effect.mapError((cause) => new GhError({ command: "deleteComment", cause })),
-      Effect.withSpan("GhService.deleteComment", {
-        attributes: {
-          prUrl: params.prUrl,
-          commentId: params.commentId,
-        },
-      }),
-    ),
-
-  editIssueComment: (params: EditCommentParams) =>
-    Effect.gen(function* () {
-      const { owner, repo } = yield* getPrInfo(params.prUrl);
-
-      // Issue comments use a different endpoint than PR review comments
-      const result = yield* runGh(
-        "api",
-        `repos/${owner}/${repo}/issues/comments/${params.commentId}`,
-        "-X",
-        "PATCH",
-        "-f",
-        `body=${params.body}`,
-      );
-      return yield* parseJsonPreserve(IssueCommentSchema)(result);
-    }).pipe(
-      Effect.mapError((cause) => new GhError({ command: "editIssueComment", cause })),
-      Effect.withSpan("GhService.editIssueComment", {
-        attributes: {
-          prUrl: params.prUrl,
-          commentId: params.commentId,
-        },
-      }),
-    ),
-
-  deleteIssueComment: (params: DeleteCommentParams) =>
-    Effect.gen(function* () {
-      const { owner, repo } = yield* getPrInfo(params.prUrl);
-
-      yield* runGh(
-        "api",
-        `repos/${owner}/${repo}/issues/comments/${params.commentId}`,
-        "-X",
-        "DELETE",
-      );
-    }).pipe(
-      Effect.mapError((cause) => new GhError({ command: "deleteIssueComment", cause })),
-      Effect.withSpan("GhService.deleteIssueComment", {
-        attributes: {
-          prUrl: params.prUrl,
-          commentId: params.commentId,
-        },
-      }),
-    ),
-
   getCurrentUser: () =>
     Effect.gen(function* () {
       return (yield* runGh("api", "user", "--jq", ".login")).trim();
@@ -1384,83 +1234,6 @@ const ghCli: GhCli = {
     }).pipe(
       Effect.mapError((cause) => new GhError({ command: "getReviewThreads", cause })),
       Effect.withSpan("GhService.getReviewThreads", { attributes: { prUrl } }),
-    ),
-
-  resolveThread: (params: ResolveThreadParams) =>
-    Effect.gen(function* () {
-      const mutation = `
-        mutation($threadId: ID!) {
-          resolveReviewThread(input: { threadId: $threadId }) {
-            thread { id isResolved }
-          }
-        }
-      `;
-
-      yield* runGh(
-        "api",
-        "graphql",
-        "-f",
-        `query=${mutation}`,
-        "-f",
-        `threadId=${params.threadNodeId}`,
-      );
-    }).pipe(
-      Effect.mapError((cause) => new GhError({ command: "resolveThread", cause })),
-      Effect.withSpan("GhService.resolveThread", {
-        attributes: { threadNodeId: params.threadNodeId },
-      }),
-    ),
-
-  unresolveThread: (params: ResolveThreadParams) =>
-    Effect.gen(function* () {
-      const mutation = `
-        mutation($threadId: ID!) {
-          unresolveReviewThread(input: { threadId: $threadId }) {
-            thread { id isResolved }
-          }
-        }
-      `;
-
-      yield* runGh(
-        "api",
-        "graphql",
-        "-f",
-        `query=${mutation}`,
-        "-f",
-        `threadId=${params.threadNodeId}`,
-      );
-    }).pipe(
-      Effect.mapError((cause) => new GhError({ command: "unresolveThread", cause })),
-      Effect.withSpan("GhService.unresolveThread", {
-        attributes: { threadNodeId: params.threadNodeId },
-      }),
-    ),
-
-  approvePr: (params: ApprovePrParams) =>
-    Effect.gen(function* () {
-      const { owner, repo, number } = yield* getPrInfo(params.prUrl);
-
-      const args = [
-        "api",
-        `repos/${owner}/${repo}/pulls/${number}/reviews`,
-        "-X",
-        "POST",
-        "-H",
-        "Accept: application/vnd.github+json",
-        "-f",
-        "event=APPROVE",
-      ];
-
-      if (params.body !== undefined) {
-        args.push("-f", `body=${params.body}`);
-      }
-
-      yield* runGh(...args);
-    }).pipe(
-      Effect.mapError((cause) => new GhError({ command: "approvePr", cause })),
-      Effect.withSpan("GhService.approvePr", {
-        attributes: { prUrl: params.prUrl },
-      }),
     ),
 
   listCommits: (prUrl: string) =>

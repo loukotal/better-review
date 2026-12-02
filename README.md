@@ -100,13 +100,12 @@ development.
 
 ### Ports and URLs
 
-| Variable                | Default                 | Purpose                                                              |
-| ----------------------- | ----------------------- | -------------------------------------------------------------------- |
-| `WEB_PORT`              | `3000`                  | Vite development server                                              |
-| `API_PORT`              | `3001`                  | Better Review API                                                    |
-| `BETTER_REVIEW_API_URL` | `http://127.0.0.1:3001` | API URL used by the CLI or web proxy                                 |
-| `BETTER_REVIEW_WEB_URL` | `http://127.0.0.1:3000` | Browser URL emitted by the CLI                                       |
-| `OPENCODE_PORT`         | random free port        | Embedded compatibility runtime; set only when a fixed port is needed |
+| Variable                | Default                 | Purpose                              |
+| ----------------------- | ----------------------- | ------------------------------------ |
+| `WEB_PORT`              | `3000`                  | Vite development server              |
+| `API_PORT`              | `3001`                  | Better Review API                    |
+| `BETTER_REVIEW_API_URL` | `http://127.0.0.1:3001` | API URL used by the CLI or web proxy |
+| `BETTER_REVIEW_WEB_URL` | `http://127.0.0.1:3000` | Browser URL emitted by the CLI       |
 
 ## Review sandbox
 

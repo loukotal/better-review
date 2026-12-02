@@ -32,12 +32,7 @@ test("PR source metadata distinguishes changing heads and actual expanded source
       effect.pipe(Effect.provideService(GhService, gh)) as Effect.Effect<A, unknown>,
     ),
   );
-  const caller = prRouter.createCaller({
-    gh: null,
-    opencode: null,
-    diffCache: null,
-    prContext: null,
-  });
+  const caller = prRouter.createCaller({});
   const changed = await caller.core({ url: "https://github.com/o/r/pull/1" });
   assert.equal(changed.headSha, null);
   assert.equal(changed.comparisonBaseSha, "comparison-base");

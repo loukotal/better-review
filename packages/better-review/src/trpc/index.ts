@@ -4,7 +4,7 @@ import superjson from "superjson";
 
 import { getErrorMessage } from "../response";
 import type { TRPCContext, RuntimeContext } from "./context";
-import { opencodeRuntime, runtime } from "./context";
+import { runtime } from "./context";
 
 // Initialize tRPC with superjson transformer for proper serialization
 const t = initTRPC.context<TRPCContext>().create({
@@ -33,16 +33,6 @@ export const middleware = t.middleware;
 export async function runEffect<A>(effect: Effect.Effect<A, unknown, RuntimeContext>): Promise<A> {
   try {
     return await runtime.runPromise(effect);
-  } catch (error) {
-    throw effectToTRPCError(error);
-  }
-}
-
-export async function runOpencodeEffect<A>(
-  effect: Effect.Effect<A, unknown, RuntimeContext>,
-): Promise<A> {
-  try {
-    return await opencodeRuntime.runPromise(effect);
   } catch (error) {
     throw effectToTRPCError(error);
   }

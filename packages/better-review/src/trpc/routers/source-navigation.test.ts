@@ -50,12 +50,7 @@ test("source navigation RPC searches the entire immutable repository, discloses 
       >,
     ),
   );
-  const caller = prReviewRouter.createCaller({
-    gh: null,
-    opencode: null,
-    diffCache: null,
-    prContext: null,
-  });
+  const caller = prReviewRouter.createCaller({});
   const result = await caller.navigateSource({
     sessionId: session.id,
     path: "web/package.json",
@@ -169,12 +164,7 @@ function sourceCaller(
       ) as Effect.Effect<A, unknown>,
     ),
   );
-  return prReviewRouter.createCaller({
-    gh: null,
-    opencode: null,
-    diffCache: null,
-    prContext: null,
-  });
+  return prReviewRouter.createCaller({});
 }
 
 test("RPC uses selected commit parent for changed-then-deleted and introduced-then-deleted source; deleted worktree uses surviving cache", async (t) => {

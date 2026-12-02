@@ -7,8 +7,6 @@ import { getApiAuthHeaders, getApiToken } from "./apiAuth";
 
 const trpcUrl = import.meta.env.VITE_TRPC_URL ?? "/api/trpc";
 
-// Native EventSource cannot send custom headers, so the subscription link relies
-// on the auth cookie being present before the SSE request is opened.
 getApiToken();
 
 // Create tRPC client with individual requests (no batching)

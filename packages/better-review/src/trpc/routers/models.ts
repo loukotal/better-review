@@ -2,13 +2,11 @@ import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 
 import {
-  getSelectedModel,
   getModelSelectionState,
   REASONING_EFFORTS,
   searchModels,
   setSelectedModel,
   restoreSelectedModel,
-  type ModelSelection,
 } from "../../model-selection";
 import { router, publicProcedure } from "../index";
 
@@ -64,13 +62,3 @@ export const modelsRouter = router({
     }
   }),
 });
-
-export function getCurrentModel(): ModelSelection {
-  const selected = getSelectedModel();
-  return {
-    providerId: selected.providerId,
-    modelId: selected.modelId,
-    variant: selected.variant,
-    thinkingLevel: selected.thinkingLevel,
-  };
-}

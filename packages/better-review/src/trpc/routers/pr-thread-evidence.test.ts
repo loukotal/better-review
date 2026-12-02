@@ -25,12 +25,7 @@ test("extras keeps missing thread evidence unknown rather than unresolved", asyn
       effect.pipe(Effect.provideService(GhService, gh)) as Effect.Effect<A, unknown>,
     ),
   );
-  const caller = prRouter.createCaller({
-    gh: null,
-    opencode: null,
-    diffCache: null,
-    prContext: null,
-  });
+  const caller = prRouter.createCaller({});
   const missing = await caller.extras({ url: "https://github.com/o/r/pull/1" });
   assert.equal(missing.reviewThreads.status, "unavailable");
   assert.equal(missing.comments?.[0]?.isResolved, undefined);
@@ -73,12 +68,7 @@ test("overview extras preserve actual decoded current and original GitHub commen
       effect.pipe(Effect.provideService(GhService, gh)) as Effect.Effect<A, unknown>,
     ),
   );
-  const caller = prRouter.createCaller({
-    gh: null,
-    opencode: null,
-    diffCache: null,
-    prContext: null,
-  });
+  const caller = prRouter.createCaller({});
   const overview = await caller.extras({ url: "https://github.com/o/r/pull/1" });
   assert.equal(overview.comments?.[0]?.commit_id, current);
   assert.equal(overview.comments?.[0]?.original_commit_id, original);

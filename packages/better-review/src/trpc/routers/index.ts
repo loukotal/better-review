@@ -8,7 +8,6 @@ import { prReviewRouter } from "./pr-review";
 import { projectsRouter } from "./projects";
 import { prsRouter } from "./prs";
 import { reviewSessionsRouter } from "./review-sessions";
-import { sessionsRouter } from "./sessions";
 import { userRouter } from "./user";
 
 export const appRouter = router({
@@ -19,7 +18,6 @@ export const appRouter = router({
   prs: prsRouter,
   projects: projectsRouter,
   user: userRouter,
-  sessions: sessionsRouter,
   reviewSessions: reviewSessionsRouter,
   models: modelsRouter,
   prReview: prReviewRouter,

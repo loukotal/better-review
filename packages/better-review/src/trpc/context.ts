@@ -1,20 +1,15 @@
+import type { AppServices } from "../runtime";
+
 // Re-export the shared runtime for use in tRPC procedures
 export { runtime } from "../runtime";
-export { opencodeRuntime } from "../runtime";
 
 // Type representing all services provided by the runtime
-export type RuntimeContext = unknown;
+export type RuntimeContext = AppServices;
 
-// Context type for tRPC procedures
-export interface TRPCContext {
-  gh: unknown;
-  opencode: unknown;
-  diffCache: unknown;
-  prContext: unknown;
-}
+// Procedures read services from the runtime, not from the tRPC context.
+export type TRPCContext = Record<string, never>;
 
 // Create context is called for each request
 export async function createContext(): Promise<TRPCContext> {
-  // Services are accessed via the runtime in procedures
-  return {} as TRPCContext;
+  return {};
 }

@@ -26,7 +26,6 @@ import {
   beginGithubCommentRead,
   seedGithubCommentRead,
 } from "./github-comment-views";
-import { queueGithubWrite } from "./github-writes";
 import { loadStoredReviewOrder, saveStoredReviewOrder } from "./review-order-store";
 import { trpc } from "./trpc";
 
@@ -138,16 +137,11 @@ export const queryKeys = {
     extras: (url: string) => ["pr", "extras", url] as const,
     diff: (url: string) => ["pr", "diff", url] as const,
     info: (url: string) => ["pr", "info", url] as const,
-    commits: (url: string) => ["pr", "commits", url] as const,
     commitDiff: (url: string, sha: string) => ["pr", "commitDiff", url, sha] as const,
-    readingDiff: (url: string, sha?: string) => ["pr", "readingDiff", url, sha ?? "full"] as const,
-    commitDiffsBatch: (url: string) => ["pr", "commitDiffsBatch", url] as const,
     comments: (url: string) => ["pr", "comments", url] as const,
     issueComments: (url: string) => ["pr", "issueComments", url] as const,
     status: (url: string) => ["pr", "status", url] as const,
     ciStatus: (url: string) => ["pr", "ci-status", url] as const,
-    ciStatusBatch: (urls: string[]) =>
-      ["pr", "ci-status-batch", urls.toSorted().join(",")] as const,
     fileContent: (url: string, path: string) => ["pr", "fileContent", url, path] as const,
   },
   prs: {
@@ -182,22 +176,6 @@ export const api = {
     return result.diff;
   },
 
-  async fetchInfo(
-    url: string,
-    _signal?: AbortSignal,
-  ): Promise<{ owner: string; repo: string; number: string } | null> {
-    const result = await trpc.pr.info.query({ url });
-    if (result.owner && result.repo && result.number) {
-      return { owner: result.owner, repo: result.repo, number: result.number };
-    }
-    return null;
-  },
-
-  async fetchCommits(url: string, _signal?: AbortSignal): Promise<PrCommit[]> {
-    const result = await trpc.pr.commits.query({ url });
-    return [...(result.commits ?? [])];
-  },
-
   async fetchCommitDiff(url: string, sha: string, _signal?: AbortSignal): Promise<string> {
     const result = await trpc.pr.commitDiff.query({ url, sha });
     return result.diff;
@@ -205,25 +183,6 @@ export const api = {
 
   async generateReadingDiff(url: string, sha?: string, force = false) {
     return await trpc.pr.readingDiff.mutate({ url, sha, force });
-  },
-
-  async fetchComments(url: string, _signal?: AbortSignal): Promise<PRComment[]> {
-    const result = await trpc.pr.comments.query({ url });
-    return [...(result.comments ?? [])].map(cleanComment);
-  },
-
-  async fetchIssueComments(url: string, _signal?: AbortSignal): Promise<IssueComment[]> {
-    const result = await trpc.pr.issueComments.query({ url });
-    return ([...(result.comments ?? [])] as IssueComment[]).map(cleanComment);
-  },
-
-  async addIssueComment(prUrl: string, body: string) {
-    return await queueGithubWrite(prUrl, { kind: "issue-comment", body });
-  },
-
-  async fetchStatus(url: string, _signal?: AbortSignal): Promise<PrStatus> {
-    const result = await trpc.pr.status.query({ url });
-    return result;
   },
 
   async fetchPrList(
@@ -282,25 +241,12 @@ export const api = {
     return result.graphql;
   },
 
-  async fetchPrCiStatus(prUrl: string, _signal?: AbortSignal): Promise<CiStatus | null> {
-    const result = await trpc.prs.ciStatus.query({ url: prUrl });
-    return result.ciStatus ?? null;
-  },
-
   async fetchCiStatusBatch(
     urls: string[],
     _signal?: AbortSignal,
   ): Promise<Record<string, CiStatus | null>> {
     const result = await trpc.prs.ciStatusBatch.query({ urls });
     return result.statuses ?? {};
-  },
-
-  async fetchCommitDiffsBatch(
-    url: string,
-    _signal?: AbortSignal,
-  ): Promise<Record<string, string | null>> {
-    const result = await trpc.pr.commitDiffsBatch.query({ url });
-    return result.diffs ?? {};
   },
 
   async fetchFileContent(
@@ -340,11 +286,6 @@ export const api = {
     }
 
     return (await response.json()) as { oldContent: string | null; newContent: string | null };
-  },
-
-  async fetchCurrentUser(_signal?: AbortSignal): Promise<string | null> {
-    const result = await trpc.user.current.query();
-    return result.login ?? null;
   },
 
   async fetchPrCore(url: string, signal?: AbortSignal): Promise<PrCoreData> {
@@ -398,7 +339,6 @@ const PR_LOAD_STALE_TIME = 5 * 60 * 1000;
 function cachePrCore(url: string, data: PrCoreData): void {
   queryClient.setQueryData(queryKeys.pr.diff(url), data.diff);
   queryClient.setQueryData(queryKeys.pr.info(url), data.info);
-  queryClient.setQueryData(queryKeys.pr.commits(url), data.commits);
 }
 
 function cachePrExtras(url: string, data: PrExtrasData): void {
@@ -685,13 +625,6 @@ export function setReviewOrder(prUrl: string, order: string[]): void {
 }
 
 /**
- * Get the annotations for a PR
- */
-export function getAnnotations(prUrl: string): Annotation[] {
-  return queryClient.getQueryData<Annotation[]>(queryKeys.local.annotations(prUrl)) ?? [];
-}
-
-/**
  * Set the annotations for a PR
  */
 export function setAnnotations(prUrl: string, annotations: Annotation[]): void {
@@ -716,33 +649,4 @@ export function reconcileTranscriptAnnotations(
   const visible = reconcileAnnotationDismissals(annotations, dismissed);
   setAnnotations(prUrl, visible);
   return visible;
-}
-
-/**
- * Add annotations to a PR (merges with existing, avoiding duplicates by id)
- */
-export function addAnnotations(prUrl: string, newAnnotations: Annotation[]): Annotation[] {
-  const current = getAnnotations(prUrl);
-  const existingIds = new Set(current.map((a) => a.id));
-  const toAdd = newAnnotations.filter((a) => !existingIds.has(a.id));
-  const merged = [...current, ...toAdd];
-  setAnnotations(prUrl, merged);
-  return merged;
-}
-
-/**
- * Remove an annotation from a PR by id
- */
-export function removeAnnotation(prUrl: string, annotationId: string): Annotation[] {
-  const current = getAnnotations(prUrl);
-  const filtered = current.filter((a) => a.id !== annotationId);
-  setAnnotations(prUrl, filtered);
-  return filtered;
-}
-
-/**
- * Get annotations for a specific file
- */
-export function getAnnotationsForFile(prUrl: string, fileName: string): Annotation[] {
-  return getAnnotations(prUrl).filter((a) => a.file === fileName);
 }

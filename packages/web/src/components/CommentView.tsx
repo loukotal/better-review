@@ -290,13 +290,6 @@ export const CommentView: Component<CommentViewProps> = (props) => {
   );
 };
 
-/**
- * Render CommentView into a DOM element. Returns dispose function.
- */
-export function renderCommentView(container: HTMLElement, props: CommentViewProps): () => void {
-  return render(() => <CommentView {...props} />, container);
-}
-
 // ============================================================================
 // CommentThread - for rendering a thread of comments with replies
 // ============================================================================
@@ -662,13 +655,3 @@ export const PendingCommentForm: Component<PendingCommentFormProps> = (props) =>
     </MessageForm>
   );
 };
-
-/**
- * Render PendingCommentForm into a DOM element. Returns dispose function.
- */
-export function renderPendingCommentForm(
-  container: HTMLElement,
-  props: PendingCommentFormProps,
-): () => void {
-  return render(() => <PendingCommentForm {...props} />, container);
-}
