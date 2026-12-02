@@ -1,5 +1,7 @@
 import type { PRComment, PrCommit } from "@better-review/shared";
 
+import { quoteFontFamily } from "../lib/local-fonts";
+
 // Re-export shared types for convenience
 export type { PRComment, PrCommit };
 
@@ -18,7 +20,7 @@ export type DiffTheme =
   | "nord"
   | "rose-pine";
 export type LineDiffType = "word-alt" | "word" | "char" | "none";
-export type FontFamily =
+export type BuiltinFontFamily =
   | "berkeley-mono"
   | "jetbrains-mono"
   | "fira-code"
@@ -27,6 +29,7 @@ export type FontFamily =
   | "consolas"
   | "monaco"
   | "system";
+export type FontFamily = BuiltinFontFamily | `local:${string}`;
 export type AccentColor = "orange" | "blue" | "purple" | "green" | "pink" | "red";
 
 export interface DiffSettings {
@@ -49,7 +52,7 @@ export const DEFAULT_DIFF_SETTINGS: DiffSettings = {
 
 // ============ Font Configuration ============
 
-export const FONT_FAMILY_MAP: Record<FontFamily, string> = {
+export const FONT_FAMILY_MAP: Record<BuiltinFontFamily, string> = {
   "berkeley-mono": "'Berkeley Mono', monospace",
   "jetbrains-mono": "'JetBrains Mono', monospace",
   "fira-code": "'Fira Code', monospace",
@@ -60,7 +63,15 @@ export const FONT_FAMILY_MAP: Record<FontFamily, string> = {
   system: "monospace",
 };
 
-export const FONT_LABELS: Record<FontFamily, string> = {
+/** Saved settings come from localStorage, so an unknown or malformed value falls back to system. */
+export function diffFontFamily(font: FontFamily): string {
+  if (typeof font !== "string") return FONT_FAMILY_MAP.system;
+  return font.startsWith("local:") && font.length > 6
+    ? quoteFontFamily(font.slice(6))
+    : (FONT_FAMILY_MAP[font as BuiltinFontFamily] ?? FONT_FAMILY_MAP.system);
+}
+
+export const FONT_LABELS: Record<BuiltinFontFamily, string> = {
   "berkeley-mono": "Berkeley Mono",
   "jetbrains-mono": "JetBrains Mono",
   "fira-code": "Fira Code",

@@ -59,7 +59,7 @@ import {
   type DiffSettings,
   type PRComment,
   type AnnotationMetadata,
-  FONT_FAMILY_MAP,
+  diffFontFamily,
   THEME_SELECTION_COLORS,
 } from "./types";
 
@@ -300,7 +300,7 @@ export function FileDiffView(props: FileDiffViewProps) {
 
   // Generate CSS for font and selection color injection into shadow DOM
   const getCustomCSS = () => {
-    const fontFamily = FONT_FAMILY_MAP[props.settings.fontFamily];
+    const fontFamily = diffFontFamily(props.settings.fontFamily);
     const selectionColor = THEME_SELECTION_COLORS[props.settings.theme];
     return `
       :host {

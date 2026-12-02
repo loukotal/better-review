@@ -1,7 +1,8 @@
-import { For, Show, type JSX } from "solid-js";
+import { createSignal, For, Show, type JSX } from "solid-js";
 
-import { Field, Popover, Select, SegmentedControl } from "../design-system";
+import { Button, Field, Popover, Select, SegmentedControl, TextInput } from "../design-system";
 import { GearIcon } from "../icons/gear-icon";
+import { loadLocalMonospaceFonts, type LocalFontWindow } from "../lib/local-fonts";
 import {
   type DiffSettings,
   type DiffTheme,
@@ -19,6 +20,32 @@ interface SettingsPanelProps {
   onChange: (settings: DiffSettings) => void;
 }
 export function SettingsPanel(props: SettingsPanelProps) {
+  const [localFonts, setLocalFonts] = createSignal<string[]>([]);
+  const [loadingFonts, setLoadingFonts] = createSignal(false);
+  const [fontMessage, setFontMessage] = createSignal("");
+  const [customFont, setCustomFont] = createSignal("");
+  const selectedLocalFont = () =>
+    props.settings.fontFamily.startsWith("local:") ? props.settings.fontFamily.slice(6) : "";
+  const installedFonts = () =>
+    [...new Set([...localFonts(), ...(selectedLocalFont() ? [selectedLocalFont()] : [])])].sort(
+      (a, b) => a.localeCompare(b),
+    );
+  const loadFonts = async () => {
+    setLoadingFonts(true);
+    setFontMessage("");
+    try {
+      const fonts = await loadLocalMonospaceFonts(window as LocalFontWindow);
+      setLocalFonts(fonts);
+      if (!fonts.length)
+        setFontMessage("No installed monospace fonts found. You can enter a font name below.");
+    } catch {
+      setFontMessage(
+        "Could not access local fonts. Allow font access in your browser, or enter a font name below.",
+      );
+    } finally {
+      setLoadingFonts(false);
+    }
+  };
   const update = <K extends keyof DiffSettings>(key: K, value: DiffSettings[K]) =>
     props.onChange({ ...props.settings, [key]: value });
   return (
@@ -89,7 +116,56 @@ export function SettingsPanel(props: SettingsPanelProps) {
               <For each={Object.entries(FONT_LABELS)}>
                 {([value, label]) => <option value={value}>{label}</option>}
               </For>
+              <Show when={installedFonts().length}>
+                <optgroup label="Installed fonts">
+                  <For each={installedFonts()}>
+                    {(family) => <option value={`local:${family}`}>{family}</option>}
+                  </For>
+                </optgroup>
+              </Show>
             </Select>
+          )}
+        </Field>
+        <Show
+          when={
+            typeof window !== "undefined" &&
+            typeof (window as LocalFontWindow).queryLocalFonts === "function"
+          }
+          fallback={
+            <p class="text-xs text-text-muted">
+              This browser cannot list installed fonts. Enter a font name below.
+            </p>
+          }
+        >
+          <Button size="sm" disabled={loadingFonts()} onClick={loadFonts}>
+            {loadingFonts() ? "Loading fonts…" : "Load installed monospace fonts"}
+          </Button>
+        </Show>
+        <Show when={fontMessage()}>
+          <p role="status" class="text-xs text-text-muted">
+            {fontMessage()}
+          </p>
+        </Show>
+        <Field label="Other installed font">
+          {(id) => (
+            <form
+              class="flex gap-2"
+              onSubmit={(event) => {
+                event.preventDefault();
+                const family = customFont().trim();
+                if (family) update("fontFamily", `local:${family}`);
+              }}
+            >
+              <TextInput
+                id={id}
+                placeholder="Exact font family name"
+                value={customFont()}
+                onInput={(event) => setCustomFont(event.currentTarget.value)}
+              />
+              <Button type="submit" size="sm" disabled={!customFont().trim()}>
+                Use font
+              </Button>
+            </form>
           )}
         </Field>
         <Show when={props.children}>
