@@ -8,6 +8,7 @@ import type { ReviewSnapshot } from "@better-review/shared";
 import App from "../App";
 import { AppShell } from "../AppShell";
 import { queryClient, queryKeys, type PrExtrasData } from "../lib/query";
+import CommentFeedPage from "../pages/CommentFeedPage";
 import PrListPage from "../pages/PrListPage";
 import { prDetailFixture } from "./pr-detail-fixture";
 
@@ -68,6 +69,8 @@ export async function mountAppFixture(
       operations: [],
     },
     "prs.list": { prs: [] },
+    "commentFeed.list": { items: [], repositories: [], unreadCount: 0, totalCount: 0 },
+    "commentFeed.unreadCount": { unreadCount: 0 },
     "prDetail.get": prDetailFixture(prUrl, headSha),
     "prDetail.refresh": prDetailFixture(prUrl, headSha),
     "prReview.getSession": { session: null, sessions: [], headSha },
@@ -196,6 +199,7 @@ export async function mountAppFixture(
         <Router root={AppShell}>
           <Route path="/review" component={App} />
           <Route path="/" component={PrListPage} />
+          <Route path="/feed" component={CommentFeedPage} />
         </Router>
       </QueryClientProvider>
     ),

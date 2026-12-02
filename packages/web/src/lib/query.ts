@@ -347,8 +347,8 @@ export const api = {
     return result.login ?? null;
   },
 
-  async fetchPrCore(url: string, _signal?: AbortSignal): Promise<PrCoreData> {
-    const result = await trpc.pr.core.query({ url });
+  async fetchPrCore(url: string, signal?: AbortSignal): Promise<PrCoreData> {
+    const result = await trpc.pr.core.query({ url }, { signal });
     return {
       diff: result.diff,
       info: result.info,
@@ -410,11 +410,16 @@ function cachePrExtras(url: string, data: PrExtrasData): void {
 }
 
 // fetchQuery joins an in-flight request for the same PR, such as a prefetch.
-export async function fetchPrCore(url: string): Promise<PrCoreData> {
+export async function fetchPrCore(
+  url: string,
+  options: { refresh?: boolean } = {},
+): Promise<PrCoreData> {
+  const queryKey = queryKeys.pr.core(url);
+  if (options.refresh) await queryClient.cancelQueries({ queryKey, exact: true });
   const data = await queryClient.fetchQuery({
-    queryKey: queryKeys.pr.core(url),
-    queryFn: () => api.fetchPrCore(url),
-    staleTime: PR_LOAD_STALE_TIME,
+    queryKey,
+    queryFn: ({ signal }) => api.fetchPrCore(url, signal),
+    staleTime: options.refresh ? 0 : PR_LOAD_STALE_TIME,
   });
   cachePrCore(url, data);
   return data;

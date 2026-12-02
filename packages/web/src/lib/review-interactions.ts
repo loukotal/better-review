@@ -241,9 +241,13 @@ export function createQuestionDelivery(context: () => { scope: string; ready: bo
 
 export function createReviewInteractions(
   context: () => ReviewInteractionContext,
-  navigation: { resolve: ResolveSource; focus: (source: FoundSource) => boolean },
+  options: {
+    resolve: ResolveSource;
+    focus: (source: FoundSource) => boolean;
+    canStartInlineComment?: () => boolean;
+  },
 ) {
-  const source = createSourceNavigation(() => context().scope, navigation.resolve);
+  const source = createSourceNavigation(() => context().scope, options.resolve);
   const [notice, setNotice] = createSignal<string | null>(null);
   const [findingComment, setFindingComment] = createSignal<FindingCommentRequest | null>(null);
   const [inlineFinding, setInlineFinding] = createSignal<InlineFindingDraft | null>(null);
@@ -263,7 +267,7 @@ export function createReviewInteractions(
       !resolved.approximate &&
       resolved.side === "RIGHT" &&
       resolved.ref === revision &&
-      navigation.focus(resolved)
+      options.focus(resolved)
     );
   };
   const currentComment = (request: FindingCommentRequest) => {
@@ -322,6 +326,7 @@ export function createReviewInteractions(
       return source.openSource(target, focusCurrent);
     },
     prepareComment(annotation: Annotation, sessionId: string, reviewedRef?: string | null) {
+      if (options.canStartInlineComment?.() === false) return;
       try {
         if (!ready())
           throw new Error(

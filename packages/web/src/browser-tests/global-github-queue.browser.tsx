@@ -170,3 +170,184 @@ export function testGlobalQueueFailedApprovalDoesNotApproveListInBrowser() {
 export function testGlobalQueueCommentCompletionDoesNotRefreshListInBrowser() {
   return exercise("issue-comment");
 }
+
+export async function testGlobalQueuePollsOnlyOnVisibleHomeAndFeedInBrowser() {
+  const { check, wait, result } = createAssertions(4000);
+  const otherScope = githubPrScope("https://github.com/browser-fixture/isolated/pull/2");
+  let pendingReads = 0;
+  const snapshots: string[] = [];
+  const dispose = await mountAppFixture({
+    procedures: {
+      "githubOutbox.pending": () => {
+        pendingReads++;
+        return [{ scope: otherScope }];
+      },
+      "githubOutbox.snapshot": (input) => {
+        const scope = input as ReturnType<typeof githubPrScope>;
+        snapshots.push(scope.url);
+        return { scope, revision: 0, operations: [] };
+      },
+    },
+  });
+  const review = location.pathname + location.search;
+  const navigate = (href: string) => {
+    const link = document.createElement("a");
+    link.href = href;
+    document.body.append(link);
+    link.click();
+    link.remove();
+  };
+  const setVisibility = (visibilityState: DocumentVisibilityState) => {
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      value: visibilityState,
+    });
+    document.dispatchEvent(new Event("visibilitychange"));
+  };
+  const throughPollInterval = () => new Promise((resolve) => setTimeout(resolve, 2100));
+  try {
+    await wait(() => snapshots.includes(url), "Open PR did not fetch its snapshot");
+    await throughPollInterval();
+    check(pendingReads === 0, `Review made ${pendingReads} global pending reads`);
+    check(!snapshots.includes(otherScope.url), "Review fetched another PR's snapshot");
+
+    navigate("/");
+    await wait(() => snapshots.includes(otherScope.url), "Home did not discover pending PRs");
+    const homeReads = pendingReads;
+    await wait(() => pendingReads > homeReads, "Visible home did not poll");
+
+    navigate("/feed");
+    await wait(() => location.pathname === "/feed", "Feed did not open");
+    const feedReads = pendingReads;
+    await wait(() => pendingReads > feedReads, "Visible feed did not poll");
+
+    setVisibility("hidden");
+    const hiddenReads = pendingReads;
+    await throughPollInterval();
+    check(pendingReads === hiddenReads, "Hidden feed kept polling");
+    setVisibility("visible");
+    await wait(() => pendingReads > hiddenReads, "Feed did not refresh on return");
+
+    navigate(review);
+    await wait(() => location.pathname === "/review", "Review did not reopen");
+    const reviewReads = pendingReads;
+    await throughPollInterval();
+    check(pendingReads === reviewReads, "Global polling continued after leaving the feed");
+    document.querySelector<HTMLButtonElement>('button[aria-label="GitHub queue"]')!.click();
+    await wait(() => pendingReads > reviewReads, "Opening the queue did not refresh it");
+    return result();
+  } finally {
+    dispose();
+    Reflect.deleteProperty(document, "visibilityState");
+  }
+}
+
+type SharedQueueFixture = {
+  procedures: NonNullable<Parameters<typeof mountAppFixture>[0]>["procedures"];
+  countPending: (peer: boolean) => void;
+  countIdentity: (peer: boolean) => void;
+};
+
+type QueueTestWindow = Window & {
+  sharedQueueFixture: SharedQueueFixture;
+  browserTests: { run: (test: { file: string; name: string }) => Promise<unknown> };
+};
+
+async function mountSharedQueueFixture(fixture: SharedQueueFixture, peer: boolean) {
+  Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
+  return mountAppFixture({
+    initialPath: peer ? "/feed" : "/",
+    waitForFiles: false,
+    procedures: {
+      ...fixture.procedures,
+      "githubOutbox.pending": () => {
+        fixture.countPending(peer);
+        return fixture.procedures?.["githubOutbox.pending"]?.(undefined);
+      },
+      "githubOutbox.identity": () => {
+        fixture.countIdentity(peer);
+        return { actor: { id: 42, login: "browser-fixture" } };
+      },
+    },
+  });
+}
+
+export async function mountSharedQueuePeerInBrowser() {
+  await mountSharedQueueFixture((window.opener as QueueTestWindow).sharedQueueFixture, true);
+  return { passed: 1 };
+}
+
+export async function testGlobalQueueSharesPollingAcrossWindowsInBrowser() {
+  const { check, wait, result } = createAssertions(5000);
+  const scope = githubPrScope(url);
+  const operation: GithubOutboxOperation = {
+    command: {
+      operationId: "2f76066e-3436-4337-910e-163b5981e5c4",
+      scope,
+      expectedActor: { id: 42, login: "browser-fixture" },
+      action: { kind: "issue-comment", body: "Shared queue item" },
+      dependencies: [],
+    },
+    status: "queued",
+    revision: 1,
+    sequence: 1,
+    attempts: 0,
+    retryMode: "automatic",
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  };
+  const host = window as unknown as QueueTestWindow;
+  const harnessUrl = location.href;
+  const pendingReads = { primary: 0, peer: 0 };
+  const identityReads = { primary: 0, peer: 0 };
+  host.sharedQueueFixture = {
+    countPending: (peer) => pendingReads[peer ? "peer" : "primary"]++,
+    countIdentity: (peer) => identityReads[peer ? "peer" : "primary"]++,
+    procedures: {
+      "githubOutbox.pending": () => (operation.status === "synced" ? [] : [{ scope }]),
+      "githubOutbox.snapshot": () => ({
+        scope,
+        revision: operation.revision,
+        operations: [structuredClone(operation)],
+      }),
+      "pr.extras": () => ({ comments: [], issueComments: [], status: null }),
+    },
+  };
+  const dispose = await mountSharedQueueFixture(host.sharedQueueFixture, false);
+  let peer: QueueTestWindow | null = null;
+  const queued = '[data-global-github-queue] [data-github-sync-status="queued"]';
+  try {
+    await wait(() => !!document.querySelector(queued), "Primary did not discover the queued write");
+    peer = window.open(harnessUrl) as QueueTestWindow | null;
+    check(peer, "Peer window did not open");
+    await wait(() => !!peer?.browserTests, "Peer browser harness did not load");
+    await peer!.browserTests.run({
+      file: "./global-github-queue.browser.tsx",
+      name: "mountSharedQueuePeerInBrowser",
+    });
+    await wait(() => !!peer?.document.querySelector(queued), "Peer did not receive queued write");
+    const before = pendingReads.primary;
+    await wait(() => pendingReads.primary > before, "Primary did not continue polling");
+    check(pendingReads.peer === 0 && identityReads.peer === 0, "Peer duplicated polling");
+
+    operation.status = "synced";
+    operation.revision++;
+    await wait(() => !peer?.document.querySelector(queued), "Peer did not receive completion");
+
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+    document.dispatchEvent(new Event("visibilitychange"));
+    const pausedAt = pendingReads.primary;
+    await wait(
+      () => pendingReads.peer > 0 && identityReads.peer > 0,
+      "Peer did not take over polling",
+    );
+    const peerReads = pendingReads.peer;
+    await wait(() => pendingReads.peer > peerReads, "New primary did not continue polling");
+    check(pendingReads.primary === pausedAt, "Hidden primary kept polling");
+    return result();
+  } finally {
+    peer?.close();
+    dispose();
+    Reflect.deleteProperty(document, "visibilityState");
+  }
+}

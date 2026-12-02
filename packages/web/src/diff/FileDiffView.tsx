@@ -83,6 +83,8 @@ interface FileDiffViewProps {
   githubOperations?: BrowserGithubOperation[];
   findingComment?: FindingCommentRequest | null;
   commentHeadSha?: string | null;
+  canStartInlineComment?: () => boolean;
+  commentToMove?: { operationId: string; body: string };
   onAskAi?: (selection: SelectedSource, anchor: SelectionBubbleAnchor) => void;
   askEditorOpen?: boolean;
   selectionScope?: string;
@@ -241,14 +243,10 @@ export function FileDiffView(props: FileDiffViewProps) {
   const shouldAutoCollapse = createMemo(() => isLargeFile() || isGeneratedFile() || props.isRead);
 
   const [collapsed, setCollapsed] = createSignal(shouldAutoCollapse());
-  const [pendingComment, setPendingComment] = createSignal<{
-    startLine: number;
-    endLine: number;
-    side: "LEFT" | "RIGHT";
-    initialBody?: string;
-    expectedHeadSha?: string;
-    scope?: string;
-  } | null>(null);
+  const [pendingComment, setPendingComment] = createSignal<Omit<
+    Extract<AnnotationMetadata, { type: "pending" }>,
+    "type"
+  > | null>(null);
   const commentDrafts = new Map<string, CachedCommentDraft>();
   createEffect(
     on(
@@ -400,12 +398,8 @@ export function FileDiffView(props: FileDiffViewProps) {
         side: (pending.side === "LEFT" ? "deletions" : "additions") as AnnotationSide,
         lineNumber: pending.endLine, // Attach annotation to the last line of selection
         metadata: {
+          ...pending,
           type: "pending",
-          startLine: pending.startLine,
-          endLine: pending.endLine,
-          side: pending.side,
-          initialBody: pending.initialBody,
-          expectedHeadSha: pending.expectedHeadSha,
           scope: pending.scope ?? props.selectionScope,
         },
       });
@@ -921,11 +915,18 @@ export function FileDiffView(props: FileDiffViewProps) {
           const side = range.side === "deletions" ? "LEFT" : "RIGHT";
           const startLine = Math.min(range.start, range.end);
           const endLine = Math.max(range.start, range.end);
+          if (props.canStartInlineComment?.() === false) {
+            instance?.setSelectedLines(null);
+            return;
+          }
+          const moving = props.commentToMove;
           setPendingComment({
             startLine,
             endLine,
             side,
             expectedHeadSha: props.commentHeadSha ?? undefined,
+            initialBody: moving?.body,
+            replacesOperationId: moving?.operationId,
             scope: props.selectionScope,
           });
           // Re-render to show the pending comment form
@@ -997,7 +998,10 @@ export function FileDiffView(props: FileDiffViewProps) {
           div.className = "p-2.5 my-1 mx-2 bg-bg-surface border border-accent";
 
           // Render the PendingCommentForm component into the div
-          const key = `${metadata.expectedHeadSha ?? "manual"}:${metadata.side}:${metadata.startLine}:${metadata.endLine}`;
+          const anchorKey = `${metadata.expectedHeadSha ?? "manual"}:${metadata.side}:${metadata.startLine}:${metadata.endLine}`;
+          const key = metadata.replacesOperationId
+            ? `${anchorKey}:move:${metadata.replacesOperationId}`
+            : anchorKey;
           const draft =
             commentDrafts.get(key) ??
             createCachedCommentDraft(
@@ -1022,6 +1026,7 @@ export function FileDiffView(props: FileDiffViewProps) {
                 startLine: metadata.startLine,
                 endLine: metadata.endLine,
                 expectedHeadSha: metadata.expectedHeadSha,
+                replacesOperationId: metadata.replacesOperationId,
                 draftKey,
               });
               setPendingComment(null);

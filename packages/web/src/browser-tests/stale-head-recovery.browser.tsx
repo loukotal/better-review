@@ -10,6 +10,161 @@ const reviewed = "a".repeat(40);
 const pushed = "c".repeat(40);
 type FixtureCall = { path: string; method: string; payload?: Record<string, unknown> };
 
+export async function testStaleInlineCommentPromptsToRefreshDiffInBrowser() {
+  const { check, wait, result } = createAssertions(8000);
+  const rpc = (kind: string) => (input: unknown) => window.browserGithubActions({ kind, input });
+  let head = reviewed;
+  let diffHead = reviewed;
+  const diff = (line: string) =>
+    `diff --git a/src/example.ts b/src/example.ts\n--- a/src/example.ts\n+++ b/src/example.ts\n@@ -8,3 +8,3 @@\n before\n-old\n+${line}\n after\n`;
+  await mountAppFixture({
+    procedures: {
+      "githubOutbox.enqueue": rpc("enqueue"),
+      "githubOutbox.snapshot": rpc("snapshot"),
+      "githubOutbox.heartbeat": rpc("heartbeat"),
+      "githubOutbox.control": rpc("control"),
+      "githubOutbox.pending": rpc("pending"),
+      "pr.core": () => ({
+        diff: diff(diffHead === reviewed ? "reviewed line" : "refreshed line"),
+        headSha: diffHead,
+        comparisonBaseSha: "b".repeat(40),
+        commits: [],
+        info: { owner: "browser-fixture", repo: "isolated", number: "1" },
+      }),
+      "prDetail.get": () => prDetailFixture(url, head),
+      "prDetail.refresh": () => prDetailFixture(url, head),
+      "pr.extras": () => ({ comments: [], issueComments: [], status: null }),
+      "prs.refresh": () => ({ prs: [], fetchedAt: Date.now() }),
+    },
+  });
+  await refreshGithubActor();
+  const form = () =>
+    document.querySelector<HTMLFormElement>('form[aria-label="New inline comment"]');
+  const selectLine = (line = 9) =>
+    window.clickAndTypeBrowserControl(
+      `[data-additions] [data-column-number="${line}"], [data-unified] [data-column-number="${line}"]:not([data-line-type="change-deletion"])`,
+      "",
+    );
+  const submit = async (body: string) => {
+    await wait(
+      () => !!form()?.querySelector("textarea:not(:disabled)"),
+      "Comment editor did not open",
+    );
+    const textarea = form()!.querySelector("textarea")!;
+    textarea.value = body;
+    textarea.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    form()!.requestSubmit();
+  };
+  await selectLine();
+  await window.browserGithubActions({ kind: "push", input: { sha: pushed, rebase: true } });
+  head = pushed;
+  await submit("Saved inline comment");
+  const dialog = () =>
+    document.querySelector<HTMLDialogElement>('dialog[aria-label="Outdated diff"]');
+  await wait(
+    () => !!dialog()?.open,
+    "A rejected inline comment did not prompt to refresh the diff",
+  );
+  check(
+    dialog()!.textContent!.includes("GitHub queue"),
+    "The popup did not say where to recover the comment",
+  );
+  dialog()!.querySelector<HTMLButtonElement>('button[aria-label="Close dialog"]')!.click();
+  await wait(() => !dialog()?.open && !form(), "Closing the popup did not return to the diff");
+  await selectLine(10);
+  await wait(
+    () => !!dialog()?.open,
+    "Selecting another line on the stale diff did not reopen the popup",
+  );
+  check(!form(), "The stale diff let the user start another comment");
+
+  const refresh = () =>
+    [...dialog()!.querySelectorAll<HTMLButtonElement>("button")]
+      .find((button) => button.textContent === "Refresh diff")!
+      .click();
+  refresh();
+  await wait(
+    () => !!dialog()?.querySelector('[role="alert"]'),
+    "A stale refresh did not offer a retry",
+  );
+  diffHead = pushed;
+  refresh();
+  await wait(() => !dialog()?.open, "The popup did not close after refreshing the diff");
+  await wait(
+    () =>
+      [...document.querySelectorAll("diffs-container")].some((container) =>
+        container.shadowRoot?.textContent?.includes("refreshed line"),
+      ),
+    "Refreshing did not replace the displayed diff",
+  );
+  const move = () =>
+    document.querySelector<HTMLButtonElement>(
+      '[aria-label="Move saved inline comments"] li button',
+    );
+  await wait(() => !!move(), "The saved comment could not be moved to the refreshed diff");
+  move()!.click();
+  await selectLine(10);
+  await wait(
+    () => form()?.querySelector("textarea:not(:disabled)") instanceof HTMLTextAreaElement,
+    "The replacement editor did not open",
+  );
+  check(
+    form()!.querySelector("textarea")!.value === "Saved inline comment",
+    "The replacement editor did not retain the saved text",
+  );
+  const snapshot = async () =>
+    (await window.browserGithubActions({ kind: "snapshot" })) as GithubOutboxSnapshot;
+  check(
+    (await snapshot()).operations.length === 1,
+    "Selecting a new line posted without confirmation",
+  );
+  form()!.requestSubmit();
+  const sentOnRefreshedHead = (data: GithubOutboxSnapshot) =>
+    data.operations.some(
+      (op) =>
+        op.status === "synced" &&
+        op.command.action.kind === "inline-comment" &&
+        op.command.action.expectedHeadSha === pushed &&
+        op.command.action.anchor.line === 10 &&
+        op.command.action.body === "Saved inline comment",
+    );
+  const originalCleared = (data: GithubOutboxSnapshot) =>
+    data.operations.some(
+      (op) =>
+        op.status === "cancelled" &&
+        op.command.action.kind === "inline-comment" &&
+        op.command.action.expectedHeadSha === reviewed &&
+        op.command.action.anchor.line === 9 &&
+        op.command.action.body === "Saved inline comment",
+    );
+  let latest = await snapshot();
+  for (
+    let frame = 0;
+    frame < 300 && !(sentOnRefreshedHead(latest) && originalCleared(latest));
+    frame++
+  ) {
+    await new Promise(requestAnimationFrame);
+    latest = await snapshot();
+  }
+  check(
+    sentOnRefreshedHead(latest),
+    "The comment did not send on the chosen line of the refreshed revision",
+  );
+  check(
+    originalCleared(latest),
+    "The original queued attempt was not cleared after saving the replacement",
+  );
+  const { calls } = (await window.browserGithubActions({ kind: "state" })) as {
+    calls: FixtureCall[];
+  };
+  check(
+    calls.filter((call) => call.method === "POST" && call.path.endsWith("/pulls/1/comments"))
+      .length === 1,
+    "Moving the comment posted more than once",
+  );
+  return result();
+}
+
 /** GitHub queue modal → IndexedDB → RPC → SQLite worker → production HTTP adapter. */
 export async function testGithubQueueModalRecoversWritesAfterHeadChangeInBrowser() {
   const { check, wait, result } = createAssertions(8000);

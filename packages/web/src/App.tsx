@@ -15,8 +15,12 @@ import {
   untrack,
 } from "solid-js";
 
-import type { PrInfo } from "@better-review/shared";
-import type { ResolvedSource } from "@better-review/shared";
+import {
+  githubRetriesOnReviewedCommit,
+  type GithubWriteAction,
+  type PrInfo,
+  type ResolvedSource,
+} from "@better-review/shared";
 
 import { ChatPanel } from "./ChatPanel";
 import { AnchoredSelectionEditor } from "./components/AnchoredSelectionEditor";
@@ -40,7 +44,7 @@ import { ReadingDiffEmpty, ReadingDiffSummary } from "./components/ReadingDiffSt
 import { ReviewModeToggle } from "./components/ReviewModeToggle";
 import { ReviewSettings } from "./components/ReviewSettings";
 import { PrProvider, usePrContext } from "./context/PrContext";
-import { Button, TextInput } from "./design-system";
+import { Button, Dialog, TextInput } from "./design-system";
 import { SettingsPanel } from "./diff/SettingsPanel";
 import { type ReviewMode, type PrCommit } from "./diff/types";
 import {
@@ -321,6 +325,67 @@ const AppContent: Component = () => {
     headSha?: string | null;
     comparisonBaseSha?: string | null;
   }>({});
+  const displayedDiffKey = createMemo(() => {
+    const url = loadedPrUrl();
+    const head = diffRevision().headSha;
+    return url && url === prUrl() && head ? `${url}:${head}` : undefined;
+  });
+  const [rejectedDiff, setRejectedDiff] = createSignal<string>();
+  const [dismissedStaleDialog, setDismissedStaleDialog] = createSignal<string>();
+  const [refreshingDiff, setRefreshingDiff] = createSignal(false);
+  const [diffRefreshError, setDiffRefreshError] = createSignal<string>();
+  const verifiedRejections = new Map<string, number>();
+  const rejectedInlineComments = createMemo(() =>
+    outboxOperations().flatMap(({ command, operation }) =>
+      command.action.kind === "inline-comment" &&
+      command.action.expectedHeadSha === diffRevision().headSha &&
+      operation?.status === "retry-failed" &&
+      operation.error?.code === "head-changed"
+        ? [operation]
+        : [],
+    ),
+  );
+  createEffect(() => {
+    const key = displayedDiffKey();
+    if (
+      key &&
+      rejectedInlineComments().some(
+        ({ command, revision }) => revision > (verifiedRejections.get(command.operationId) ?? -1),
+      )
+    )
+      setRejectedDiff(key);
+  });
+  const staleDiff = () => {
+    const key = displayedDiffKey();
+    return key &&
+      (rejectedDiff() === key || (detailHead() && detailHead() !== diffRevision().headSha))
+      ? key
+      : undefined;
+  };
+  const canStartInlineComment = () => {
+    if (!staleDiff()) return true;
+    setDismissedStaleDialog(undefined);
+    return false;
+  };
+  const [movingCommentId, setMovingCommentId] = createSignal<string>();
+  const [movedCommentIds, setMovedCommentIds] = createSignal(new Set<string>());
+  const [moveCommentNotice, setMoveCommentNotice] = createSignal<string>();
+  const movingSubmissions = new Set<string>();
+  const movableComments = createMemo(() => {
+    if (!displayedDiffKey() || staleDiff()) return [];
+    return outboxOperations().flatMap(({ operation }) => {
+      if (!operation || !githubRetriesOnReviewedCommit(operation)) return [];
+      const { action, operationId, expectedActor } = operation.command;
+      return action.kind === "inline-comment" &&
+        action.expectedHeadSha !== diffRevision().headSha &&
+        expectedActor.id === currentGithubActor()?.id &&
+        !movedCommentIds().has(operationId)
+        ? [{ action, body: action.body, operationId, operation }]
+        : [];
+    });
+  });
+  const movingComment = () =>
+    movableComments().find(({ operationId }) => operationId === movingCommentId());
   const reviewApproval = createMemo(() => approval(diffRevision().headSha));
   let diffScrollRef: HTMLDivElement | undefined;
 
@@ -446,6 +511,7 @@ const AppContent: Component = () => {
       files: files(),
     }),
     {
+      canStartInlineComment,
       resolve: (target, range, signal) =>
         trpc.prReview.navigateSource.query(
           {
@@ -484,7 +550,10 @@ const AppContent: Component = () => {
     const url = loadedPrUrl();
     if (!url) return null;
     const sha = currentCommitSha();
-    return sha ? `${url}#${sha}` : `${url}#full`;
+    const revision = diffRevision();
+    return sha
+      ? `${url}#${sha}`
+      : `${url}#full:${revision.headSha ?? ""}:${revision.comparisonBaseSha ?? ""}`;
   });
 
   const currentReadingDiff = createMemo(() => {
@@ -918,6 +987,13 @@ const AppContent: Component = () => {
       prReads.select(currentPrUrl);
       setDiff(null);
       setDiffRevision({});
+      verifiedRejections.clear();
+      setRejectedDiff(undefined);
+      setDismissedStaleDialog(undefined);
+      setRefreshingDiff(false);
+      setDiffRefreshError(undefined);
+      setMovingCommentId(undefined);
+      setMoveCommentNotice(undefined);
       setReviewMode("full");
       setDiffViewMode("original");
       setReadingDiffs(new Map());
@@ -989,6 +1065,54 @@ const AppContent: Component = () => {
 
   const refreshDetail = () => prReads.refreshDetail();
   const refreshAfterMerge = () => prReads.refreshAfterMerge();
+  const refreshDiff = async () => {
+    const url = loadedPrUrl();
+    if (!url || url !== prUrl() || refreshingDiff()) return;
+    const generation = prLoadGeneration;
+    const isCurrent = () => generation === prLoadGeneration && url === prUrl();
+    setRefreshingDiff(true);
+    setDiffRefreshError(undefined);
+    try {
+      const [core] = await Promise.all([fetchPrCore(url, { refresh: true }), refreshDetail()]);
+      if (!isCurrent()) return;
+      const latestHead = detailHead();
+      if (
+        !core.headSha ||
+        (latestHead && latestHead !== core.headSha) ||
+        (!latestHead && core.headSha === diffRevision().headSha)
+      )
+        throw new Error("Could not verify an updated diff. Try refreshing again.");
+
+      for (const { command, revision } of rejectedInlineComments())
+        verifiedRejections.set(command.operationId, revision);
+      const selectedCommit = currentCommitSha();
+      const commitIndex = selectedCommit
+        ? core.commits.findIndex(({ sha }) => sha === selectedCommit)
+        : -1;
+      batch(() => {
+        setDiff(core.diff);
+        setDiffRevision({ headSha: core.headSha, comparisonBaseSha: core.comparisonBaseSha });
+        setCommits(core.commits);
+        if (core.info) setPrInfo(core.info);
+        setDiffViewMode("original");
+        setRejectedDiff(undefined);
+        setDismissedStaleDialog(undefined);
+        if (commitIndex >= 0) setCurrentCommitIndex(commitIndex);
+        else if (selectedCommit) {
+          ++commitDiffRequest;
+          setLoadingCommits(false);
+          setCommitDiff(null);
+          setReviewMode("full");
+          updatePrParams({ mode: undefined, commit: undefined }, true);
+        }
+      });
+    } catch (cause) {
+      if (isCurrent())
+        setDiffRefreshError(cause instanceof Error ? cause.message : "Could not refresh the diff.");
+    } finally {
+      if (generation === prLoadGeneration) setRefreshingDiff(false);
+    }
+  };
 
   const navigateOverviewSource = (location: PrDiscussionLocation) => {
     selectTab("changes");
@@ -1068,6 +1192,19 @@ const AppContent: Component = () => {
     return url;
   };
 
+  const startMovingComment = (operationId: string) => {
+    setMoveCommentNotice(undefined);
+    batch(() => {
+      ++commitDiffRequest;
+      setLoadingCommits(false);
+      setCommitDiff(null);
+      setReviewMode("full");
+      setDiffViewMode("original");
+      updatePrParams({ mode: undefined, commit: undefined }, true);
+      setMovingCommentId(operationId);
+    });
+  };
+
   const addComment = async (draft: DiffCommentDraft) => {
     const url = writeScope();
     const expectedHeadSha = draft.expectedHeadSha;
@@ -1075,23 +1212,66 @@ const AppContent: Component = () => {
       throw new Error(
         "This comment has no verified viewed head. Reload its source; your draft is preserved.",
       );
-    await queueGithubWrite(
-      url,
-      {
-        kind: "inline-comment",
-        expectedHeadSha,
-        body: draft.body,
-        anchor: {
-          path: draft.filePath,
-          side: draft.side,
-          line: draft.endLine ?? draft.line,
-          ...(draft.startLine !== undefined && draft.startLine !== (draft.endLine ?? draft.line)
-            ? { startLine: draft.startLine, startSide: draft.side }
-            : {}),
-        },
+    if (!canStartInlineComment() || expectedHeadSha !== diffRevision().headSha)
+      throw new Error("This comment is on an outdated diff. Copy your text before refreshing.");
+    const action: GithubWriteAction = {
+      kind: "inline-comment",
+      expectedHeadSha,
+      body: draft.body,
+      anchor: {
+        path: draft.filePath,
+        side: draft.side,
+        line: draft.endLine ?? draft.line,
+        ...(draft.startLine !== undefined && draft.startLine !== (draft.endLine ?? draft.line)
+          ? { startLine: draft.startLine, startSide: draft.side }
+          : {}),
       },
-      draft.draftKey,
-    );
+    };
+    const replacementId = draft.replacesOperationId;
+    if (!replacementId) {
+      await queueGithubWrite(url, action, draft.draftKey);
+      return;
+    }
+
+    const original = movingComment();
+    if (original?.operationId !== replacementId || movingSubmissions.has(replacementId))
+      throw new Error("This saved comment is no longer selected. Your draft is preserved.");
+    const file = files().find(({ name }) => name === draft.filePath);
+    if (
+      reviewMode() !== "full" ||
+      diffViewMode() !== "original" ||
+      !file ||
+      !githubLocationInPatch(action.anchor, file) ||
+      !githubLocationInPatch({ ...action.anchor, line: draft.startLine ?? draft.line }, file)
+    )
+      throw new Error("Choose a line or range in the changed patch. Your draft is preserved.");
+
+    const generation = prLoadGeneration;
+    movingSubmissions.add(replacementId);
+    try {
+      await queueGithubWrite(url, action, draft.draftKey);
+      setMovedCommentIds((ids) => new Set(ids).add(replacementId));
+      setMovingCommentId((id) => (id === replacementId ? undefined : id));
+      const scope = githubPrScope(url);
+      const reportCancelFailure = () => {
+        if (generation === prLoadGeneration && loadedPrUrl() === url)
+          setMoveCommentNotice(
+            "The replacement is saved. The original could not be cleared; check the GitHub queue before retrying it.",
+          );
+      };
+      void githubWrites
+        .control(scope, {
+          kind: "cancel",
+          requestId: crypto.randomUUID(),
+          operationId: replacementId,
+          expectedRevision: original.operation.revision,
+        })
+        .then((receipt) => {
+          if (receipt.outcome === "rejected") reportCancelFailure();
+        }, reportCancelFailure);
+    } finally {
+      movingSubmissions.delete(replacementId);
+    }
   };
 
   const replyToComment = async (commentId: number, body: string, draftKey?: string) => {
@@ -1659,6 +1839,62 @@ const AppContent: Component = () => {
           >
             {/* Diff viewer (center) */}
             <div class="flex min-w-0 flex-1 flex-col overflow-y-auto">
+              <Show when={staleDiff()}>
+                <div
+                  role="status"
+                  class="flex items-center gap-2 border-b border-warning/40 p-3 text-sm"
+                >
+                  This diff is outdated. Refresh it before writing more inline comments.
+                  <Button size="xs" onClick={() => setDismissedStaleDialog(undefined)}>
+                    Refresh options
+                  </Button>
+                </div>
+              </Show>
+              <Show when={moveCommentNotice()}>
+                {(notice) => (
+                  <p role="alert" class="border-b border-warning/40 p-3 text-sm">
+                    {notice()}
+                  </p>
+                )}
+              </Show>
+              <Show when={movableComments().length}>
+                <section
+                  aria-label="Move saved inline comments"
+                  class="space-y-2 border-b border-border p-3 text-sm"
+                >
+                  <Show when={movingComment()} fallback={<p>Move a saved comment to this diff:</p>}>
+                    {(comment) => (
+                      <p role="status" class="flex flex-wrap items-center gap-2">
+                        Choose a line or range on this diff for the comment from{" "}
+                        {comment().action.anchor.path}:{comment().action.anchor.line}.
+                        <Button size="xs" onClick={() => setMovingCommentId(undefined)}>
+                          Cancel move
+                        </Button>
+                      </p>
+                    )}
+                  </Show>
+                  <ul class="max-h-28 space-y-1 overflow-y-auto">
+                    <For each={movableComments()}>
+                      {(comment) => (
+                        <li class="flex min-w-0 items-center gap-2">
+                          <Button
+                            size="xs"
+                            disabled={movingCommentId() === comment.operationId}
+                            onClick={() => startMovingComment(comment.operationId)}
+                          >
+                            Move comment
+                          </Button>
+                          <span class="truncate">
+                            {comment.action.anchor.path}:{comment.action.anchor.line}
+                            {" · "}
+                            {comment.action.body}
+                          </span>
+                        </li>
+                      )}
+                    </For>
+                  </ul>
+                </section>
+              </Show>
               {/* Commit navigator (when in commit mode) */}
               <Show when={reviewMode() === "commit" && commits().length > 0}>
                 <CommitNavigator
@@ -1767,6 +2003,8 @@ const AppContent: Component = () => {
                   <DiffViewer
                     findingComment={findingComment()}
                     commentHeadSha={diffRevision().headSha}
+                    canStartInlineComment={canStartInlineComment}
+                    commentToMove={movingComment()}
                     githubOperations={outboxOperations()}
                     githubComments={
                       reviewCommentsHidden() || diffViewMode() === "reading"
@@ -1831,6 +2069,28 @@ const AppContent: Component = () => {
           </Show>
         </div>
       </Show>
+      <Dialog
+        open={changesActive() && !!staleDiff() && staleDiff() !== dismissedStaleDialog()}
+        onClose={() => setDismissedStaleDialog(staleDiff())}
+        title="Outdated diff"
+      >
+        <p class="text-sm">
+          The pull request changed. Refresh the diff before adding more inline comments. Saved
+          comments are available in the GitHub queue and can be moved to a line on the refreshed
+          diff. Copy any unsent text before refreshing.
+        </p>
+        <Show when={diffRefreshError()}>
+          <p role="alert" class="mt-3 text-sm text-warning">
+            {diffRefreshError()}
+          </p>
+        </Show>
+        <div class="mt-4 flex justify-end gap-2">
+          <Button onClick={() => setDismissedStaleDialog(staleDiff())}>Close</Button>
+          <Button onClick={() => void refreshDiff()} disabled={refreshingDiff()}>
+            {refreshingDiff() ? "Refreshing…" : "Refresh diff"}
+          </Button>
+        </div>
+      </Dialog>
     </div>
   );
 };

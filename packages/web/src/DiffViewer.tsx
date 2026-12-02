@@ -34,6 +34,7 @@ export function getFileElementId(fileName: string): string {
 export interface DiffCommentDraft {
   draftKey?: string;
   expectedHeadSha?: string;
+  replacesOperationId?: string;
   filePath: string;
   line: number;
   side: "LEFT" | "RIGHT";
@@ -48,6 +49,8 @@ interface Props {
   githubOperations?: BrowserGithubOperation[];
   findingComment?: FindingCommentRequest | null;
   commentHeadSha?: string | null;
+  canStartInlineComment?: () => boolean;
+  commentToMove?: { operationId: string; body: string };
   onAskAi?: (selection: SelectedSource, anchor: SelectionBubbleAnchor) => void;
   askEditorOpen?: boolean;
   selectionScope?: string;
@@ -394,6 +397,8 @@ export function DiffViewer(props: Props) {
                     props.findingComment?.filePath === file.name ? props.findingComment : undefined
                   }
                   commentHeadSha={props.commentHeadSha}
+                  canStartInlineComment={props.canStartInlineComment}
+                  commentToMove={props.commentToMove}
                   onAskAi={props.onAskAi}
                   askEditorOpen={props.askEditorOpen}
                   selectionScope={props.selectionScope}

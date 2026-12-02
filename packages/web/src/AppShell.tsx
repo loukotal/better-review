@@ -13,7 +13,12 @@ import { GithubPendingPanel } from "./components/GithubPendingPanel";
 import { GithubQueueContext } from "./context/GithubQueueContext";
 import { getGithubSyncTimeoutMs } from "./lib/github-queue-settings";
 import { createGithubSyncRefreshCoordinator } from "./lib/github-sync-refresh";
-import { githubWrites, githubPrScope, refreshGithubActor } from "./lib/github-writes";
+import {
+  githubWrites,
+  githubPrScope,
+  refreshGithubActor,
+  startGithubQueuePolling,
+} from "./lib/github-writes";
 import {
   refreshPrExtras,
   refreshPrDetail,
@@ -21,10 +26,13 @@ import {
   fencePrListAfterReview,
 } from "./lib/query";
 
-/** One queue/recovery/completion lifecycle, independent of page and PR tabs. */
 export const AppShell: ParentComponent = (props) => {
   const location = useLocation();
   const [params] = useSearchParams();
+  const [visible, setVisible] = createSignal(document.visibilityState === "visible");
+  const discoveryPage = createMemo(
+    () => location.pathname === "/" || location.pathname === "/feed",
+  );
   const [states, setStates] = createSignal(githubWrites.getStates());
   const [error, setError] = createSignal<string>();
   const [recoveryError, setRecoveryError] = createSignal<string>();
@@ -114,15 +122,21 @@ export const AppShell: ParentComponent = (props) => {
   createEffect(() => githubWrites.activate(selectedScope()));
   onCleanup(() => githubWrites.activate());
   onMount(() => {
-    const stop = githubWrites.startRecovery();
-    void refreshGithubActor().catch(() => {});
-    const timer = setInterval(() => {
-      if (document.visibilityState === "visible") void refreshGithubActor().catch(() => {});
-    }, 15_000);
+    const updateVisibility = () => setVisible(document.visibilityState === "visible");
+    const hide = () => setVisible(false);
+    document.addEventListener("visibilitychange", updateVisibility);
+    window.addEventListener("pageshow", updateVisibility);
+    window.addEventListener("pagehide", hide);
     onCleanup(() => {
-      stop();
-      clearInterval(timer);
+      document.removeEventListener("visibilitychange", updateVisibility);
+      window.removeEventListener("pageshow", updateVisibility);
+      window.removeEventListener("pagehide", hide);
     });
+  });
+  createEffect(() => {
+    if (!visible()) return;
+    if (discoveryPage()) onCleanup(startGithubQueuePolling());
+    else if (selectedScope()) void refreshGithubActor().catch(() => {});
   });
   const refresh = async () => {
     await githubWrites.recoverAll();

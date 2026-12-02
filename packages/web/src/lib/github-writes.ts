@@ -1,9 +1,15 @@
+import { replaceEqualDeep } from "@tanstack/solid-query";
 import { createSignal } from "solid-js";
 
-import { isGithubActor, type GithubActor, type GithubWriteAction } from "@better-review/shared";
+import {
+  isGithubActor,
+  type GithubActor,
+  type GithubPrScope,
+  type GithubWriteAction,
+} from "@better-review/shared";
 
 import { configureGithubEditorService } from "./github-editor-service";
-import { createGithubOutbox } from "./github-outbox";
+import { createGithubOutbox, type GithubRecoveryUpdate } from "./github-outbox";
 import { createIndexedDbGithubJournal } from "./github-outbox-journal";
 import { githubPrScope } from "./github-pr-scope";
 import { getGithubSyncTimeoutMs } from "./github-queue-settings";
@@ -54,6 +60,98 @@ export async function refreshGithubActor() {
   } catch {
     /* Current-session identity remains usable without localStorage. */
   }
+}
+
+type QueueMessage =
+  | { kind: "request"; pendingScopes: GithubPrScope[] }
+  | { kind: "queue"; update: GithubRecoveryUpdate }
+  | { kind: "identity"; actor: GithubActor | undefined };
+
+export function startGithubQueuePolling() {
+  const start = (
+    onUpdate?: (update: GithubRecoveryUpdate) => void,
+    onActor?: (value: GithubActor | undefined) => void,
+  ) => {
+    let active = true;
+    const refresh = () => {
+      void refreshGithubActor()
+        .then(() => {
+          if (active) onActor?.(actor);
+        })
+        .catch(() => {});
+    };
+    refresh();
+    const timer = setInterval(refresh, 15_000);
+    const stop = githubWrites.startRecovery(onUpdate);
+    return () => {
+      active = false;
+      stop();
+      clearInterval(timer);
+    };
+  };
+  if (!navigator.locks || typeof BroadcastChannel === "undefined") return start();
+
+  const channel = new BroadcastChannel("better-review-github-queue");
+  const lifecycle = new AbortController();
+  let reading: AbortController | undefined;
+  let stopPolling: (() => void) | undefined;
+  let latestQueue: GithubRecoveryUpdate | undefined;
+  let latestActor: Extract<QueueMessage, { kind: "identity" }> | undefined;
+  let release!: () => void;
+  const untilStopped = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const send = (message: QueueMessage) => channel.postMessage(message);
+  channel.onmessage = ({ data }: MessageEvent<QueueMessage>) => {
+    if (data.kind === "request") {
+      // The returning tab may know about work that has since left the pending list.
+      githubWrites.requestRecoveryScopes(data.pendingScopes);
+      if (latestQueue) send({ kind: "queue", update: latestQueue });
+      if (latestActor) send(latestActor);
+    } else if (!stopPolling && data.kind === "identity") {
+      actor = data.actor;
+      setCurrentGithubActor(actor);
+    } else if (!stopPolling && data.kind === "queue") {
+      reading?.abort();
+      reading = new AbortController();
+      void githubWrites.applyRecoveryUpdate(data.update, reading.signal).catch(() => {});
+    }
+  };
+  send({
+    kind: "request",
+    pendingScopes: githubWrites
+      .getStates()
+      .filter((state) => state.pendingCount)
+      .map((state) => state.scope),
+  });
+  void navigator.locks
+    .request("better-review-github:queue-poller", { signal: lifecycle.signal }, async () => {
+      if (lifecycle.signal.aborted) return;
+      reading?.abort();
+      stopPolling = start(
+        (update) => {
+          const next = replaceEqualDeep(latestQueue, update);
+          if (!next || next === latestQueue) return;
+          latestQueue = next;
+          send({ kind: "queue", update: next });
+        },
+        (value) => {
+          latestActor = { kind: "identity", actor: value };
+          send(latestActor);
+        },
+      );
+      await untilStopped;
+    })
+    .catch(() => {
+      if (!lifecycle.signal.aborted) stopPolling = start();
+    });
+  return () => {
+    lifecycle.abort();
+    reading?.abort();
+    stopPolling?.();
+    release();
+    channel.close();
+  };
 }
 
 /** Resolves after IndexedDB commit, not GitHub HTTP. Never returns a fabricated remote comment. */

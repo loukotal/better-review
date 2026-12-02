@@ -282,6 +282,7 @@ export type AnnotationMetadata =
       side: "LEFT" | "RIGHT";
       initialBody?: string;
       expectedHeadSha?: string;
+      replacesOperationId?: string;
       scope?: string;
     }
   | {

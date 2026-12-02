@@ -194,6 +194,69 @@ export async function testAppNestedConversationRepliesInBrowser() {
   return result();
 }
 
+export async function testInlineReplyConfirmsWithAdmissionResponseHeldInBrowser() {
+  const { check, wait, result } = createAssertions(6500);
+  const fixture = (kind: string, input?: unknown) => window.browserNestedReplies({ kind, input });
+  const initial = (await fixture("state")) as { comments: PRComment[] };
+  await mountAppFixture({
+    extras: { comments: initial.comments, issueComments: [], status: null },
+    procedures: {
+      "githubOutbox.enqueue": (input) => fixture("enqueue", input),
+      "githubOutbox.snapshot": () => fixture("snapshot"),
+      "githubOutbox.heartbeat": (input) => fixture("heartbeat", input),
+      "pr.extras": () => ({ comments: initial.comments, issueComments: [], status: null }),
+    },
+  });
+  await refreshGithubActor();
+  const root = () =>
+    document.querySelector<HTMLElement>('[data-github-comment-key="remote:review-comment:20"]');
+  const replyButton = () =>
+    [...root()!.querySelectorAll<HTMLButtonElement>("button")].find(
+      (item) => item.textContent?.trim() === "Reply",
+    )!;
+  await wait(() => !!root(), "The inline thread did not render");
+  await fixture("hold-ack");
+  try {
+    replyButton().click();
+    await wait(
+      () => !!root()?.querySelector("textarea:not(:disabled)"),
+      "Inline reply editor did not open",
+    );
+    const editor = root()!.querySelector("textarea")!;
+    editor.value = "Reply with a delayed acknowledgement";
+    editor.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    await wait(() => !replyButton().disabled, "Inline reply draft did not finish saving");
+    replyButton().click();
+    const reply = () =>
+      document.querySelector<HTMLElement>(
+        '[slot^="annotation-"] [data-github-comment-key^="local:review-comment:"]',
+      );
+    await wait(
+      () => reply()?.querySelector("[data-comment-date]")?.textContent === "Local",
+      "The saved inline reply did not appear",
+    );
+    let remote: GithubOutboxSnapshot;
+    for (let frame = 0; frame < 240; frame++) {
+      remote = (await fixture("snapshot")) as GithubOutboxSnapshot;
+      if (remote.operations[0]?.status === "synced") break;
+      await new Promise(requestAnimationFrame);
+    }
+    check(
+      remote!.operations[0]?.status === "synced",
+      "The GitHub worker did not confirm the reply",
+    );
+    await wait(
+      () =>
+        !!reply()?.querySelector('a[href$="#discussion_r21"]') &&
+        !reply()?.querySelector("[data-github-sync-status]"),
+      "The inline reply kept showing Local after GitHub confirmed delivery",
+    );
+    return result();
+  } finally {
+    await fixture("release-ack");
+  }
+}
+
 /** Actual App → IndexedDB → RPC → SQLite worker → production GitHub adapter. */
 export async function testAppNestedReviewRepliesInBrowser(mode?: string) {
   const { check, wait, result } = createAssertions(4000);

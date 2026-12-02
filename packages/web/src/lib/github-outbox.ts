@@ -85,6 +85,13 @@ interface ScopeState {
   error?: string;
 }
 
+export interface GithubRecoveryUpdate {
+  scopes: (Pick<ScopeState, "scope" | "revision" | "admissions" | "error"> & {
+    operations: GithubOutboxOperation[];
+  })[];
+  error?: string;
+}
+
 export interface SubmitGithubWrite {
   scope: GithubPrScope;
   /** Must be known at submission time; never filled in after an await. */
@@ -149,6 +156,7 @@ export function createGithubOutbox(options: {
   let heartbeatChain: Promise<void> = Promise.resolve();
   let stopRecovery: (() => void) | undefined;
   let recoveryError: string | undefined;
+  const requestedRecoveryScopes = new Map<string, GithubPrScope>();
   let queueTimeoutMs = DEFAULT_GITHUB_QUEUE_TIMEOUT_MS;
   const cancelAdmissions = new Set<() => void>();
   async function boundedRequest<T>(
@@ -600,6 +608,9 @@ export function createGithubOutbox(options: {
       if (!closed) await snapshot(captured);
     });
   }
+  function requestRecoveryScopes(scopes: GithubPrScope[]) {
+    for (const scope of scopes) requestedRecoveryScopes.set(scope.url, scope);
+  }
   /** Recover only persisted explicit intents. No editors, generated reviews,
    * merge attempts, new UUIDs, or heartbeat leases are created by discovery. */
   async function recoverAll() {
@@ -615,7 +626,7 @@ export function createGithubOutbox(options: {
             "A saved queue decision is not acknowledged; affected local intents remain paused.";
         }
       }
-      const scopes = new Map<string, GithubPrScope>();
+      const scopes = new Map(requestedRecoveryScopes);
       for (const command of await journal.list()) scopes.set(command.scope.url, command.scope);
       for (const value of states.values())
         if (getState(value.scope).pendingCount) scopes.set(value.scope.url, value.scope);
@@ -636,6 +647,7 @@ export function createGithubOutbox(options: {
       for (const scope of scopes.values()) {
         const entries = await journal.entries(scope);
         if (
+          requestedRecoveryScopes.has(scope.url) ||
           remoteScopes.has(scope.url) ||
           getState(scope).pendingCount ||
           entries.some(
@@ -656,6 +668,7 @@ export function createGithubOutbox(options: {
             const scope = pending[index++]!;
             try {
               await recover(scope);
+              requestedRecoveryScopes.delete(scope.url);
             } catch {
               state(scope).error =
                 "GitHub outbox is temporarily unavailable; saved work is retained.";
@@ -879,24 +892,52 @@ export function createGithubOutbox(options: {
       if (!closed) emit();
     });
   }
-  /** App-shell lifecycle, independent of PR navigation and tab visibility.
-   * Closing the browser before backend acknowledgement leaves work in IndexedDB
-   * until this lifecycle runs on the next app open. */
-  function startRecovery() {
+  function getRecoveryUpdate(): GithubRecoveryUpdate {
+    return {
+      scopes: [...states.values()]
+        .filter((value) => value.operations.size || value.admissions.length || value.error)
+        .map(({ scope, revision, operations, admissions, error }) => ({
+          scope,
+          revision,
+          operations: [...operations.values()],
+          admissions,
+          error,
+        })),
+      error: recoveryError,
+    };
+  }
+  async function applyRecoveryUpdate(update: GithubRecoveryUpdate, signal: AbortSignal) {
+    const entries = await Promise.all(update.scopes.map(({ scope }) => journal.entries(scope)));
+    if (closed || signal.aborted) return;
+    for (const [index, remote] of update.scopes.entries()) {
+      const local = state(remote.scope);
+      local.admissions = entries[index]!;
+      for (const operation of remote.operations) merge(operation);
+      if (remote.revision >= local.revision) {
+        local.revision = remote.revision;
+        local.error = remote.error;
+      }
+    }
+    recoveryError = update.error;
+    emit();
+  }
+  function startRecovery(onUpdate?: (update: GithubRecoveryUpdate) => void) {
     if (closed) throw new Error("GitHub outbox is closed");
     if (stopRecovery) return stopRecovery;
     const run = () => {
       emit(); // publish elapsed deadlines even while an admission HTTP request is held
-      void recoverAll().catch(() => {
-        recoveryError = "GitHub queue recovery is unavailable; saved work is retained.";
-        emit();
-      });
+      void recoverAll()
+        .catch(() => {
+          recoveryError = "GitHub queue recovery is unavailable; saved work is retained.";
+          emit();
+        })
+        .then(() => {
+          if (stopRecovery === stop) onUpdate?.(getRecoveryUpdate());
+        });
     };
     const timer = setInterval(run, options.pollMs ?? 2_000);
-    if (typeof window !== "undefined") window.addEventListener("pageshow", run);
     const stop = () => {
       clearInterval(timer);
-      if (typeof window !== "undefined") window.removeEventListener("pageshow", run);
       if (stopRecovery === stop) stopRecovery = undefined;
     };
     stopRecovery = stop;
@@ -918,11 +959,16 @@ export function createGithubOutbox(options: {
     heartbeatChain = next;
     await next;
   }
+  function refreshActiveScope(scope: GithubPrScope) {
+    // Admission may wait on a response after GitHub has already confirmed delivery.
+    const work = flights.has(`recover:${scope.url}`) ? snapshot(scope) : recover(scope);
+    background(work, scope);
+  }
   function setVisible(next: boolean) {
     visible = next;
     if (!active || closed) return;
     background(heartbeat(active, visible), active);
-    if (visible) background(recover(active), active);
+    if (visible) refreshActiveScope(active);
   }
   function activate(
     scope?: GithubPrScope,
@@ -940,13 +986,13 @@ export function createGithubOutbox(options: {
     const captured = active;
     background(load(captured), captured);
     background(heartbeat(captured, visible), captured);
-    if (visible) background(recover(captured), captured);
+    if (visible) refreshActiveScope(captured);
     heartbeatTimer = setInterval(() => {
       if (visible) background(heartbeat(captured, true), captured);
     }, 15_000);
     // Active PR UI refresh. Global admission recovery has its own app lifecycle.
     pollTimer = setInterval(() => {
-      if (visible) background(recover(captured), captured);
+      if (visible) refreshActiveScope(captured);
     }, options.pollMs ?? 2_000);
     if (typeof document !== "undefined") {
       const change = () => setVisible(document.visibilityState === "visible");
@@ -987,8 +1033,10 @@ export function createGithubOutbox(options: {
     getStates: () => [...states.values()].map((value) => getState(value.scope)),
     getRecoveryError: () => recoveryError,
     recoverAll,
+    requestRecoveryScopes,
     discoverSavedScopes,
     startRecovery,
+    applyRecoveryUpdate,
     batchControl,
     retryAll: () => batchAll("retry"),
     clearAll: () => batchAll("clear"),

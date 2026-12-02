@@ -193,7 +193,8 @@ export function GithubPendingPanel() {
         open={open()}
         onOpenChange={(value) => {
           setOpen(value);
-          if (!value) setHistory(false);
+          if (value) void queue.refresh().catch(() => {});
+          else setHistory(false);
         }}
         trigger={
           <span class="inline-flex items-center gap-1">
