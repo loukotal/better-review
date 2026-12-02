@@ -21,6 +21,13 @@ import { InfoIcon } from "../icons/info-icon";
 import { ListLayoutIcon } from "../icons/list-layout-icon";
 import { SpinnerIcon } from "../icons/spinner-icon";
 import { commentFeedSettings } from "../lib/comment-feed-settings";
+import { githubConfirmationState } from "../lib/github-comment-views";
+import {
+  currentGithubActor,
+  githubPrScope,
+  githubWrites,
+  queueGithubWrite,
+} from "../lib/github-writes";
 import { modelIntent, resolveReviewModelSelection } from "../lib/model-selection";
 import { loadPrListLayout, savePrListLayout, type PrListLayout } from "../lib/pr-list-layout";
 import {
@@ -29,12 +36,14 @@ import {
   prListLinkState,
   rememberPrListScroll,
 } from "../lib/pr-navigation";
+import { planReadyForReview } from "../lib/pr-ready-for-review";
 import {
   queryKeys,
   api,
   prefetchPr,
   prefetchCiStatuses,
   queryClient,
+  refreshPrDetail,
   refreshPrList,
   type SearchedPr,
   type CiStatus,
@@ -91,6 +100,48 @@ const PrListPage: Component = () => {
         (item) =>
           !item.operation?.archivedAt && item.status !== "synced" && item.status !== "cancelled",
       ) ?? [];
+  // Row "Ready for review": list rows carry no node id or capability, so each click
+  // reads fresh PR detail and outbox state, then queues through the same verified
+  // set-draft path as the PR page. The outbox re-verifies before writing.
+  const [readyRequests, setReadyRequests] = createSignal<
+    Readonly<Record<string, { busy: boolean; message?: string }>>
+  >({});
+  const readyRequest = (url: string) => readyRequests()[url];
+  const setReadyRequest = (url: string, value?: { busy: boolean; message?: string }) =>
+    setReadyRequests((previous) => {
+      const next = { ...previous };
+      if (value) next[url] = value;
+      else delete next[url];
+      return next;
+    });
+  const markReadyForReview = async (url: string) => {
+    if (readyRequest(url)?.busy || pendingFor(url).length) return;
+    setReadyRequest(url, { busy: true });
+    try {
+      const scope = githubPrScope(url);
+      const [detail] = await Promise.all([refreshPrDetail(url), githubWrites.snapshot(scope)]);
+      const actor = currentGithubActor();
+      const plan = planReadyForReview({
+        state: githubConfirmationState.draft({
+          url,
+          detail,
+          actor,
+          operations: githubWrites.getState(scope).operations,
+        }),
+        detail,
+        actorKnown: !!actor,
+      });
+      if (plan.kind === "blocked")
+        return setReadyRequest(url, { busy: false, message: plan.message });
+      await queueGithubWrite(url, plan.action);
+      setReadyRequest(url);
+    } catch (cause) {
+      setReadyRequest(url, {
+        busy: false,
+        message: cause instanceof Error ? cause.message : "Draft status could not be saved.",
+      });
+    }
+  };
   // Use TanStack Query for PR list - automatically cached in IndexedDB
   // staleTime: 0 ensures we always fetch fresh data on mount while showing cached immediately
   // refetchInterval: refresh periodically while the tab is active
@@ -498,7 +549,10 @@ const PrListPage: Component = () => {
             <div class="border-t border-border">
               <For each={filteredPrs()}>
                 {(pr) => (
-                  <div class="flex flex-wrap items-center gap-x-1 gap-y-1 border-b border-border pb-2 pl-1 pr-2 hover:bg-bg-surface sm:flex-nowrap sm:gap-x-2 sm:pb-0 sm:pl-0">
+                  <div
+                    class="flex flex-wrap items-center gap-x-1 gap-y-1 border-b border-border pb-2 pl-1 pr-2 hover:bg-bg-surface sm:gap-x-2 sm:pb-0 sm:pl-0"
+                    classList={{ "sm:flex-nowrap": !readyRequest(pr.url)?.message }}
+                  >
                     <Show when={githubSyncState(pendingFor(pr.url))}>
                       {(status) => (
                         <GithubSyncStatus
@@ -539,6 +593,21 @@ const PrListPage: Component = () => {
                     >
                       <InfoIcon size={14} />
                     </A>
+                    <Show when={pr.isAuthor && pr.isDraft && pendingFor(pr.url).length === 0}>
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        class="shrink-0"
+                        disabled={readyRequest(pr.url)?.busy}
+                        aria-busy={readyRequest(pr.url)?.busy}
+                        aria-label={`Mark PR ${pr.number} ready for review`}
+                        title="Mark this draft ready for review on GitHub"
+                        onClick={() => void markReadyForReview(pr.url)}
+                      >
+                        Ready for review
+                      </Button>
+                    </Show>
                     <div class="ml-auto w-32 shrink-0 whitespace-nowrap text-right sm:ml-0">
                       <Show
                         when={reviewStatus(pr.url)}
@@ -624,6 +693,25 @@ const PrListPage: Component = () => {
                         )}
                       </Show>
                     </div>
+                    <Show when={readyRequest(pr.url)?.message}>
+                      {(message) => (
+                        <p
+                          role="alert"
+                          class="flex basis-full items-center gap-2 px-2 pb-2 text-xs text-danger"
+                        >
+                          <span class="min-w-0">{message()}</span>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="xs"
+                            aria-label={`Dismiss message for PR ${pr.number}`}
+                            onClick={() => setReadyRequest(pr.url)}
+                          >
+                            Dismiss
+                          </Button>
+                        </p>
+                      )}
+                    </Show>
                   </div>
                 )}
               </For>

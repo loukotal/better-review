@@ -74,6 +74,7 @@ import {
   githubWrites,
   queueGithubWrite,
 } from "./lib/github-writes";
+import { knownPrAuthorship, rememberPrAuthorship } from "./lib/pr-authorship";
 import {
   resolvePrTab,
   prListReturnPath,
@@ -195,6 +196,41 @@ const AppContent: Component = () => {
     return section?.status === "available" ? section.data : undefined;
   };
   const detailHead = () => detailMetadata()?.head.sha;
+  /**
+   * GitHub rejects self-approval. PR detail is authoritative; until it arrives the cached PR
+   * list and the last confirmed value answer immediately, so the right button shows at once.
+   */
+  const viewerAuthorship = (): "author" | "other" | "unknown" => {
+    const url = loadedPrUrl() ?? prUrl();
+    if (!url) return "unknown";
+    const metadata = detailMetadata() ?? displayMetadata();
+    let confirmed: boolean | undefined;
+    try {
+      if (metadata && githubPrScope(metadata.url).url === githubPrScope(url).url)
+        confirmed = metadata.viewerDidAuthor === true;
+    } catch {
+      /* Fall through to the hint. */
+    }
+    const known = confirmed ?? knownPrAuthorship(url);
+    if (known === undefined) return detailError() ? "other" : "unknown";
+    return known ? "author" : "other";
+  };
+  createEffect(() => {
+    const url = loadedPrUrl();
+    const metadata = detailMetadata();
+    if (!url || !metadata || typeof metadata.viewerDidAuthor !== "boolean") return;
+    try {
+      if (githubPrScope(metadata.url).url !== githubPrScope(url).url) return;
+    } catch {
+      return;
+    }
+    rememberPrAuthorship(url, metadata.viewerDidAuthor);
+  });
+  const viewerAuthored = () => viewerAuthorship() === "author";
+  const canOfferApprove = () => viewerAuthorship() === "other";
+  /** The authored PR's Approve slot (Changes status bar) carries the draft action. */
+  const draftInStatusSlot = () =>
+    !!loadedPrUrl() && viewerAuthored() && changesActive() && !focusMode();
   const approval = (head: string | null | undefined) => {
     outboxVersion();
     const url = loadedPrUrl();
@@ -1556,12 +1592,27 @@ const AppContent: Component = () => {
                     Inline comments
                   </Button>
                 </SettingsPanel>
-                <ApproveButton
-                  approvalOperations={reviewApproval().operations}
-                  expectedHeadSha={diffRevision().headSha}
-                  canSubmit={loadedPrUrl() === prUrl()}
-                  approvalState={reviewApproval().state}
-                />
+                <Show
+                  when={draftInStatusSlot()}
+                  fallback={
+                    <Show when={canOfferApprove()}>
+                      <ApproveButton
+                        approvalOperations={reviewApproval().operations}
+                        expectedHeadSha={diffRevision().headSha}
+                        canSubmit={loadedPrUrl() === prUrl()}
+                        approvalState={reviewApproval().state}
+                      />
+                    </Show>
+                  }
+                >
+                  <PrDraftControl
+                    placement="status"
+                    url={loadedPrUrl()!}
+                    detail={detail()}
+                    canSubmit={!detailError() && loadedPrUrl() === prUrl()}
+                    operations={outboxOperations()}
+                  />
+                </Show>
               </CompactTools>
             </div>
             {/* PR Comments (top-level conversation) */}
@@ -1586,7 +1637,7 @@ const AppContent: Component = () => {
       <Show when={loadedPrUrl()}>
         <nav
           aria-label="Pull request tabs"
-          class="pr-tabs flex shrink-0 gap-1 border-b border-border px-2 py-1 sm:gap-2 sm:px-4 sm:py-2"
+          class="pr-tabs flex shrink-0 flex-wrap items-center gap-1 border-b border-border px-2 py-1 sm:gap-2 sm:px-4 sm:py-2"
           onPointerDown={rememberReviewFocus}
         >
           <For each={["overview", "changes", "checks"] as const}>
@@ -1601,20 +1652,32 @@ const AppContent: Component = () => {
               </Button>
             )}
           </For>
-          <Show when={activeTab() !== "checks"}>
-            <Button
-              size="sm"
-              variant="ghost"
-              class="ml-auto"
-              onClick={() => void refreshDetail().catch(() => {})}
-              disabled={refreshingDetail()}
-              aria-busy={refreshingDetail()}
-            >
-              <span>
-                Refresh<span class="hidden sm:inline"> details</span>
-              </span>
-            </Button>
-          </Show>
+          <div class="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1 sm:gap-2">
+            {/* Draft PRs: the stage action lives with PR navigation unless the
+                authored PR's status bar shows it in place of Approve. */}
+            <Show when={!draftInStatusSlot()}>
+              <PrDraftControl
+                placement="header"
+                url={loadedPrUrl()!}
+                detail={detail()}
+                canSubmit={!detailError() && loadedPrUrl() === prUrl()}
+                operations={outboxOperations()}
+              />
+            </Show>
+            <Show when={activeTab() !== "checks"}>
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => void refreshDetail().catch(() => {})}
+                disabled={refreshingDetail()}
+                aria-busy={refreshingDetail()}
+              >
+                <span>
+                  Refresh<span class="hidden sm:inline"> details</span>
+                </span>
+              </Button>
+            </Show>
+          </div>
         </nav>
       </Show>
 
@@ -1724,6 +1787,7 @@ const AppContent: Component = () => {
               />
               <div class="flex flex-wrap items-start gap-3">
                 <PrDraftControl
+                  placement="overview"
                   url={loadedPrUrl()!}
                   detail={detail()}
                   canSubmit={!detailError() && loadedPrUrl() === prUrl()}
@@ -1738,12 +1802,14 @@ const AppContent: Component = () => {
                 >
                   Open on GitHub <ExternalLinkIcon size={12} />
                 </a>
-                <ApproveButton
-                  expectedHeadSha={detailHead()}
-                  canSubmit={!detailError() && detailMetadata()?.state === "OPEN"}
-                  approvalOperations={overviewApproval().operations}
-                  approvalState={overviewApproval().state}
-                />
+                <Show when={canOfferApprove()}>
+                  <ApproveButton
+                    expectedHeadSha={detailHead()}
+                    canSubmit={!detailError() && detailMetadata()?.state === "OPEN"}
+                    approvalOperations={overviewApproval().operations}
+                    approvalState={overviewApproval().state}
+                  />
+                </Show>
                 <PrReviewActions
                   url={loadedPrUrl()!}
                   headSha={detailHead()}

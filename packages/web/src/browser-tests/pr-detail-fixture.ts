@@ -21,6 +21,8 @@ export function prDetailFixture(url: string, headSha = "a".repeat(40)): PrDetail
         author: "author",
         state: "OPEN",
         draft: false,
+        viewerDidAuthor: false,
+        viewerCanUpdate: true,
         head: { name: "feature", sha: headSha },
         base: { name: "main", sha: "b".repeat(40) },
         mergedAt: null,

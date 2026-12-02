@@ -28,6 +28,9 @@ export interface PrDetailMetadata {
   author: string | null;
   state: "OPEN" | "CLOSED" | "MERGED";
   draft: boolean;
+  /** GitHub's own answer for the authenticated viewer; absent means unknown. */
+  viewerDidAuthor?: boolean;
+  viewerCanUpdate?: boolean;
   head: { name: string; sha: string };
   base: { name: string; sha: string };
   mergedAt: string | null;

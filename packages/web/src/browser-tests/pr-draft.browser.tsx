@@ -3,6 +3,7 @@ import {
   isGithubOutboxBatchControl,
   type GithubOutboxOperation,
   type PrDetail,
+  type SearchedPr,
 } from "@better-review/shared";
 
 import { beginGithubCommentRead, acceptGithubDetailRead } from "../lib/github-comment-views";
@@ -28,6 +29,28 @@ function button(name: string) {
   return [...document.querySelectorAll<HTMLButtonElement>("button")].find(
     (value) => value.textContent?.trim() === name,
   );
+}
+/** Draft PRs the viewer did not author (fixture default) keep Ready for review in the tab bar. */
+function headerButton(name: string) {
+  const control = document.querySelector(
+    'nav[aria-label="Pull request tabs"] [data-pr-draft-control="header"]',
+  );
+  return [...(control?.querySelectorAll<HTMLButtonElement>("button") ?? [])].find(
+    (value) => value.textContent?.trim() === name,
+  );
+}
+function statusSlotButton(name: string) {
+  return [
+    ...document.querySelectorAll<HTMLButtonElement>('[data-pr-draft-control="status"] button'),
+  ].find((value) => value.textContent?.trim() === name);
+}
+function authoredDetail(draft: boolean): PrDetail {
+  const value = detail(draft);
+  if (value.metadata.status === "available") value.metadata.data.viewerDidAuthor = true;
+  return value;
+}
+function overviewDraftControl() {
+  return document.querySelector('[data-pr-draft-control="overview"]');
 }
 export async function testOverviewDraftDesiredStateAndGithubLinkInBrowser() {
   const { check, wait, result } = createAssertions(5000);
@@ -73,6 +96,14 @@ export async function testOverviewDraftDesiredStateAndGithubLinkInBrowser() {
     () => button("Ready for review")?.disabled === false,
     "Ready control did not become available",
   );
+  check(
+    button("Ready for review") === headerButton("Ready for review"),
+    "Draft PR must offer Ready for review in the PR tab bar",
+  );
+  check(
+    !overviewDraftControl(),
+    "Draft PR must not repeat the stage action below the Overview comments",
+  );
   const link = document.querySelector<HTMLAnchorElement>('a[aria-label="Open on GitHub"]');
   check(
     link?.href === url &&
@@ -104,6 +135,10 @@ export async function testOverviewDraftDesiredStateAndGithubLinkInBrowser() {
   );
   button("Checks")!.click();
   await wait(() => !document.querySelector("[data-pr-overview]"), "Checks did not navigate");
+  check(
+    headerButton("Ready for review")?.disabled,
+    "Header stage action must persist across tabs and stay blocked while pending",
+  );
   operations[0]!.status = "synced";
   operations[0]!.revision++;
   operations[0]!.result = { kind: "pull-request-draft", nodeId: "PR_fixture", url, draft: false };
@@ -132,6 +167,12 @@ export async function testOverviewDraftDesiredStateAndGithubLinkInBrowser() {
     () => button("Convert to draft")?.disabled === false,
     "Fresh details must enable reverse direction",
   );
+  check(
+    !headerButton("Convert to draft") &&
+      !!overviewDraftControl()?.contains(button("Convert to draft")!),
+    "Rarer Convert to draft stays in Overview actions, not the tab bar",
+  );
+  check(!headerButton("Ready for review"), "Ready PR must not keep a header stage action");
   button("Convert to draft")!.click();
   await wait(() => operations.length === 2, "Draft intent not admitted");
   check(
@@ -165,8 +206,15 @@ export async function testOverviewDraftDesiredStateAndGithubLinkInBrowser() {
   button("Refresh details")!.click();
   await wait(() => refreshes.length === 1, "Explicit refresh did not start");
   refreshes.shift()!(detail(true, false));
-  await wait(() => !!button("Ready for review"), "Refreshed draft metadata not shown");
-  check(button("Ready for review")?.disabled, "Changed permissions must disable reverse action");
+  await wait(
+    () =>
+      !button("Converted to draft") && !document.body.textContent?.includes("GitHub confirmed."),
+    "Refreshed draft metadata did not retire the receipt",
+  );
+  check(
+    !button("Ready for review") && !button("Convert to draft"),
+    "Changed permissions must withdraw the reverse action rather than offer it",
+  );
   const later = detail(false);
   later.stageCapabilities = { status: "unavailable", message: "Permission read failed" };
   queryClient.setQueryData(queryKeys.pr.detail(url), later);
@@ -426,6 +474,232 @@ export async function testOverviewDraftClearArchivesUnknownAndAllowsFreshReverse
       original.attempts === 1,
     "Refresh and reverse must never blindly resend or clear the original uncertain operation",
   );
+  dispose();
+  return result();
+}
+
+export async function testPrListReadyForReviewUsesFreshVerifiedDetailInBrowser() {
+  const { check, wait, result } = createAssertions(5000);
+  const scope = githubPrScope(url);
+  const operations: GithubOutboxOperation[] = [];
+  const row = (number: number, isDraft: boolean, isAuthor: boolean): SearchedPr => ({
+    number,
+    headRefOid: "a".repeat(40),
+    title: `Ready list fixture ${number}`,
+    url: url.replace("/1", `/${number}`),
+    repository: { name: "isolated", nameWithOwner: "browser-fixture/isolated" },
+    author: { login: isAuthor ? "browser-fixture" : "someone-else" },
+    createdAt: "2026-01-01T00:00:00Z",
+    isDraft,
+    myReviewState: null,
+    isAuthor,
+    reviewRequested: true,
+    additions: 1,
+    deletions: 1,
+    ciStatus: null,
+  });
+  const prs = [row(1, true, true), row(2, true, false), row(3, false, true)];
+  let freshDetail = detail(false, true);
+  const detailReads: string[] = [];
+  await mountAppFixture({
+    initialPath: "/?drafts=1&needsReview=0",
+    waitForFiles: false,
+    procedures: {
+      "prs.list": () => ({ prs, fetchedAt: Date.now() }),
+      "prs.refresh": () => ({ prs, fetchedAt: Date.now() }),
+      "prs.ciStatusBatch": () => ({ statuses: {} }),
+      "prReview.automaticStatuses": () => ({}),
+      "prDetail.refresh": (input) => {
+        detailReads.push((input as { url: string }).url);
+        return structuredClone(freshDetail);
+      },
+      "githubOutbox.enqueue": (input) => {
+        if (!isGithubOutboxCommand(input)) throw new Error("Invalid command");
+        const operation: GithubOutboxOperation = {
+          command: input,
+          status: "queued",
+          revision: 1,
+          sequence: operations.length + 1,
+          attempts: 0,
+          retryMode: "automatic",
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        };
+        operations.push(operation);
+        return { outcome: "accepted", operation: structuredClone(operation) };
+      },
+      "githubOutbox.snapshot": () => ({
+        scope,
+        revision: operations.reduce((sum, item) => sum + item.revision, 0),
+        operations: structuredClone(operations),
+      }),
+    },
+  });
+  await refreshGithubActor();
+  const rowButton = (number: number) =>
+    document.querySelector<HTMLButtonElement>(
+      `button[aria-label="Mark PR ${number} ready for review"]`,
+    );
+  await wait(() => !!rowButton(1), "Authored draft row must offer Ready for review");
+  check(!rowButton(2), "Someone else's draft must not offer Ready for review");
+  check(!rowButton(3), "Ready PR must not offer Ready for review");
+  check(rowButton(1)!.textContent?.trim() === "Ready for review", "Row action label");
+
+  // List data is not evidence: stale list says draft, fresh detail says already ready.
+  rowButton(1)!.click();
+  await wait(
+    () => document.body.textContent?.includes("This PR is already ready for review.") ?? false,
+    "Fresh ready detail must block the row action",
+  );
+  check(detailReads.length === 1 && detailReads[0] === url, "Click must read fresh PR detail");
+  check(operations.length === 0, "Stale list draft bit must never queue a write");
+  document
+    .querySelector<HTMLButtonElement>('button[aria-label="Dismiss message for PR 1"]')!
+    .click();
+
+  // Fresh detail without capability fails closed with GitHub's reason.
+  freshDetail = detail(true, false);
+  rowButton(1)!.click();
+  await wait(
+    () => document.body.textContent?.includes("Permission denied") ?? false,
+    "Missing capability must block with its reason",
+  );
+  check(operations.length === 0, "Unverified capability must never queue a write");
+  document
+    .querySelector<HTMLButtonElement>('button[aria-label="Dismiss message for PR 1"]')!
+    .click();
+
+  freshDetail = detail(true);
+  rowButton(1)!.click();
+  await wait(() => operations.length === 1, "Verified draft did not queue a stage change");
+  check(
+    operations[0]!.command.action.kind === "set-draft" &&
+      operations[0]!.command.action.draft === false &&
+      operations[0]!.command.action.pullRequestId === "PR_fixture" &&
+      operations[0]!.command.scope.url === url,
+    "Row click must queue explicit draft=false for the verified PR node",
+  );
+  await githubWrites.snapshot(scope);
+  await wait(() => !rowButton(1), "Pending stage must withdraw the row action");
+  check(operations.length === 1, "Row action must enqueue exactly once");
+  return result();
+}
+
+export async function testAuthoredPrReplacesApproveWithReadyForReviewInBrowser() {
+  const { check, wait, result } = createAssertions(5000);
+  const scope = githubPrScope(url);
+  const operations: GithubOutboxOperation[] = [];
+  let current = authoredDetail(true);
+  const dispose = await mountAppFixture({
+    defaultTab: "changes",
+    procedures: {
+      "prDetail.get": () => structuredClone(current),
+      "prDetail.refresh": () => structuredClone(current),
+      "githubOutbox.enqueue": (input) => {
+        if (!isGithubOutboxCommand(input)) throw new Error("Invalid command");
+        const operation: GithubOutboxOperation = {
+          command: input,
+          status: "queued",
+          revision: 1,
+          sequence: operations.length + 1,
+          attempts: 0,
+          retryMode: "automatic",
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        };
+        operations.push(operation);
+        return { outcome: "accepted", operation: structuredClone(operation) };
+      },
+      "githubOutbox.snapshot": () => ({
+        scope,
+        revision: operations.reduce((sum, item) => sum + item.revision, 0),
+        operations: structuredClone(operations),
+      }),
+    },
+  });
+  await refreshGithubActor();
+  await wait(
+    () => statusSlotButton("Ready for review")?.disabled === false,
+    "Authored draft must show Ready for review in the status bar's Approve slot",
+  );
+  check(!button("Approve"), "Authored PR must never offer Approve");
+  check(
+    !headerButton("Ready for review"),
+    "Status-bar Ready for review must not be duplicated in the tab bar",
+  );
+  check(
+    statusSlotButton("Ready for review")!.closest(".compact-tools") !== null,
+    "Ready for review must sit in the status bar tools where Approve was",
+  );
+  statusSlotButton("Ready for review")!.click();
+  await wait(() => operations.length === 1, "Status-bar Ready intent not admitted");
+  check(
+    operations[0]!.command.action.kind === "set-draft" &&
+      operations[0]!.command.action.draft === false &&
+      operations[0]!.command.action.pullRequestId === "PR_fixture",
+    "Status-bar click must queue explicit draft=false for the verified PR node",
+  );
+  await githubWrites.snapshot(scope);
+  check(
+    statusSlotButton("Ready for review")?.disabled === true,
+    "Pending stage must stay visible and blocked in the status slot",
+  );
+  check(
+    !!document.querySelector('[data-pr-draft-control="status"] [aria-label]') ||
+      !!document.querySelector('[data-pr-draft-control="status"] svg'),
+    "Pending sync status must render beside the status-slot action",
+  );
+
+  button("Overview")!.click();
+  await wait(() => !!document.querySelector("[data-pr-overview]"), "Overview did not open");
+  await wait(
+    () => !!headerButton("Ready for review"),
+    "Overview has no Approve slot, so the tab bar must carry the draft action",
+  );
+  check(!statusSlotButton("Ready for review"), "Status slot must not render off the Changes tab");
+  check(!button("Approve"), "Overview actions must not offer Approve on an authored PR");
+
+  // Authored ready PR: Approve slot stays empty; Convert to draft stays in Overview.
+  operations[0]!.status = "cancelled";
+  operations[0]!.revision++;
+  await githubWrites.snapshot(scope);
+  current = authoredDetail(false);
+  queryClient.setQueryData(queryKeys.pr.detail(url), structuredClone(current));
+  await wait(
+    () => !!overviewDraftControl() && !!button("Convert to draft"),
+    "Authored ready PR must keep Convert to draft in Overview",
+  );
+  check(!headerButton("Ready for review"), "Ready PR must not show a tab-bar draft action");
+  button("Changes")!.click();
+  await wait(
+    () =>
+      !document.querySelector("[data-pr-overview]") && !!document.querySelector(".compact-tools"),
+    "Changes did not return",
+  );
+  check(!button("Approve"), "Authored ready PR must leave the Approve slot empty");
+  check(
+    !document.querySelector('[data-pr-draft-control="status"]') &&
+      !headerButton("Ready for review"),
+    "Authored ready PR must not show a draft action in the status bar or tab bar",
+  );
+  check(operations.length === 1, "Navigation must never enqueue another write");
+  dispose();
+  return result();
+}
+
+export async function testNonAuthorStillSeesApproveInBrowser() {
+  const { check, wait, result } = createAssertions(5000);
+  const dispose = await mountAppFixture({
+    defaultTab: "changes",
+    procedures: { "prDetail.get": () => detail(true), "prDetail.refresh": () => detail(true) },
+  });
+  await refreshGithubActor();
+  await wait(() => !!button("Approve"), "Non-author must keep Approve in the status bar");
+  await wait(
+    () => headerButton("Ready for review")?.disabled === false,
+    "Updatable draft the viewer did not author keeps Ready for review in the tab bar",
+  );
+  check(!statusSlotButton("Ready for review"), "Non-author's Approve slot must keep Approve");
   dispose();
   return result();
 }

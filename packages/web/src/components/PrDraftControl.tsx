@@ -6,14 +6,25 @@ import { Button } from "../design-system";
 import { githubConfirmationState } from "../lib/github-comment-views";
 import type { BrowserGithubOperation } from "../lib/github-outbox";
 import { currentGithubActor, githubPrScope, queueGithubWrite } from "../lib/github-writes";
+import { draftPermissionReason } from "../lib/pr-ready-for-review";
 import { GithubSyncStatus, githubSyncState } from "./GithubSyncStatus";
 
-/** Detail is live evidence, never the retained display snapshot. */
+/**
+ * Detail is live evidence, never the retained display snapshot.
+ *
+ * Placements share one state machine (state lives in the outbox, not here):
+ * "header" (tab bar) and "status" (the Approve slot of an authored PR's status bar)
+ * offer the prominent draft-side action (Ready for review) only when the viewer may
+ * use it or an intent is in flight; "overview" keeps the rarer ready-side action
+ * (Convert to draft). The parent mounts at most one draft-side placement; a confirmed
+ * receipt stays where the user acted until fresh details retire it.
+ */
 export function PrDraftControl(props: {
   url: string;
   detail?: PrDetail;
   canSubmit: boolean;
   operations: readonly BrowserGithubOperation[];
+  placement: "header" | "status" | "overview";
 }) {
   const [saving, setSaving] = createSignal(false);
   const [error, setError] = createSignal<string>();
@@ -52,47 +63,66 @@ export function PrDraftControl(props: {
       setSaving(false);
     }
   };
-  const reason = () => {
-    const section = props.detail?.stageCapabilities;
-    return section?.status === "available"
-      ? section.data.reason
-      : (section?.message ?? "Refresh PR details to verify draft permissions.");
+  const reason = () => draftPermissionReason(props.detail);
+  const header = () => props.placement !== "overview";
+  const compact = () => props.placement === "status";
+  const draftSide = () => {
+    const receipt = confirmed();
+    return receipt ? !receipt.draft : metadata()?.draft === true;
   };
+  const visible = () =>
+    header()
+      ? draftSide() &&
+        (allowed() || saving() || pending().length > 0 || waitingForDetail() || !!error())
+      : !draftSide();
   return (
-    <div class="space-y-1" title={!allowed() ? (reason() ?? undefined) : undefined}>
-      <div class="flex items-center gap-2">
-        <Button
-          size="sm"
-          variant="secondary"
-          disabled={!allowed() || saving() || pending().length > 0 || waitingForDetail()}
-          onClick={() => void submit()}
-        >
-          {waitingForDetail()
-            ? confirmed()?.draft
-              ? "Converted to draft"
-              : "Ready for review"
-            : metadata()?.draft
-              ? "Ready for review"
-              : "Convert to draft"}
-        </Button>
-        <Show when={saving() || pending().length}>
-          <GithubSyncStatus
-            status={saving() ? "saving-local" : (githubSyncState(pending()) ?? "queued")}
-            scope={githubPrScope(props.url)}
-            operations={pending()}
-          />
+    <Show when={visible()}>
+      <div
+        class={header() ? "flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1" : "space-y-1"}
+        title={!allowed() ? (reason() ?? undefined) : undefined}
+        data-pr-draft-control={props.placement}
+      >
+        <div class="flex items-center gap-2">
+          <Button
+            size="sm"
+            variant={header() ? "primary" : "secondary"}
+            disabled={!allowed() || saving() || pending().length > 0 || waitingForDetail()}
+            onClick={() => void submit()}
+          >
+            {waitingForDetail()
+              ? confirmed()?.draft
+                ? "Converted to draft"
+                : "Ready for review"
+              : metadata()?.draft
+                ? "Ready for review"
+                : "Convert to draft"}
+          </Button>
+          <Show when={saving() || pending().length}>
+            <GithubSyncStatus
+              status={saving() ? "saving-local" : (githubSyncState(pending()) ?? "queued")}
+              scope={githubPrScope(props.url)}
+              operations={pending()}
+              iconOnly={compact()}
+            />
+          </Show>
+        </div>
+        <Show when={waitingForDetail()}>
+          <p
+            role="status"
+            class="text-xs text-text-muted"
+            title={compact() ? "Refresh PR details before changing status again." : undefined}
+          >
+            {compact()
+              ? "GitHub confirmed."
+              : "GitHub confirmed. Refresh PR details before changing status again."}
+          </p>
+        </Show>
+        <Show when={error()}>
+          <p role="alert" class={`text-xs text-danger ${compact() ? "max-w-64" : ""}`}>
+            {error()}
+          </p>
         </Show>
       </div>
-      <Show when={waitingForDetail()}>
-        <p role="status" class="text-xs text-text-muted">
-          GitHub confirmed. Refresh PR details before changing status again.
-        </p>
-      </Show>
-      <Show when={error()}>
-        <p role="alert" class="text-xs text-danger">
-          {error()}
-        </p>
-      </Show>
-    </div>
+    </Show>
   );
 }
