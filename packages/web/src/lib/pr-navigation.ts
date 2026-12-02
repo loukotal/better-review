@@ -12,7 +12,8 @@ export function prListReturnPath(value: unknown): string {
   if (typeof value !== "string" || !value.startsWith("/") || value.startsWith("//")) return "/";
   try {
     const parsed = new URL(value, "https://better-review.invalid");
-    return parsed.origin === "https://better-review.invalid" && parsed.pathname === "/"
+    return parsed.origin === "https://better-review.invalid" &&
+      (parsed.pathname === "/" || parsed.pathname === "/feed")
       ? `${parsed.pathname}${parsed.search}${parsed.hash}`
       : "/";
   } catch {
@@ -22,13 +23,25 @@ export function prListReturnPath(value: unknown): string {
 
 export function prPageHref(
   url: string,
-  options: { tab?: PrTab; returnTo?: string; sessionId?: string | null; showChat?: boolean } = {},
+  options: {
+    tab?: PrTab;
+    returnTo?: string;
+    sessionId?: string | null;
+    showChat?: boolean;
+    file?: string | null;
+    line?: number | null;
+    side?: "LEFT" | "RIGHT" | null;
+  } = {},
 ): string {
   const params = new URLSearchParams({ prUrl: url });
   if (options.tab) params.set("tab", options.tab);
   if (options.returnTo !== undefined) params.set("returnTo", prListReturnPath(options.returnTo));
   if (options.sessionId) params.set("sessionId", options.sessionId);
   if (options.showChat) params.set("showChat", "1");
+  if (options.file) params.set("file", options.file);
+  if (typeof options.line === "number" && Number.isFinite(options.line))
+    params.set("line", String(options.line));
+  if (options.side) params.set("side", options.side);
   return `/review?${params}`;
 }
 

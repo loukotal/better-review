@@ -5,6 +5,7 @@ import { Component, For, Show, createEffect, createSignal, onCleanup } from "sol
 import type { AutomaticReviewStatus } from "@better-review/shared";
 
 import { AppHeader } from "../components/AppHeader";
+import { COMMENT_FEED_QUERY_PREFIX, CommentFeedSection } from "../components/CommentFeedSection";
 import { GithubSyncStatus, githubSyncState } from "../components/GithubSyncStatus";
 import { PrListSummary } from "../components/PrListSummary";
 import { useGithubQueue } from "../context/GithubQueueContext";
@@ -19,6 +20,7 @@ import {
 import { InfoIcon } from "../icons/info-icon";
 import { ListLayoutIcon } from "../icons/list-layout-icon";
 import { SpinnerIcon } from "../icons/spinner-icon";
+import { commentFeedSettings } from "../lib/comment-feed-settings";
 import { modelIntent, resolveReviewModelSelection } from "../lib/model-selection";
 import { loadPrListLayout, savePrListLayout, type PrListLayout } from "../lib/pr-list-layout";
 import {
@@ -142,7 +144,17 @@ const PrListPage: Component = () => {
   const hardRefresh = async () => {
     setHardRefreshing(true);
     try {
-      await refreshPrList();
+      const tasks: Promise<unknown>[] = [refreshPrList()];
+      if (commentFeedSettings().showOnReviewsPage) {
+        tasks.push(
+          trpc.commentFeed.refresh
+            .mutate()
+            .then(() =>
+              queryClient.invalidateQueries({ queryKey: [...COMMENT_FEED_QUERY_PREFIX] }),
+            ),
+        );
+      }
+      await Promise.allSettled(tasks);
     } catch (e) {
       console.error("Hard refresh failed:", e);
     } finally {
@@ -616,6 +628,10 @@ const PrListPage: Component = () => {
                 )}
               </For>
             </div>
+          </Show>
+
+          <Show when={commentFeedSettings().showOnReviewsPage}>
+            <CommentFeedSection mode="preview" returnTo={listReturnTo()} />
           </Show>
         </div>
       </main>

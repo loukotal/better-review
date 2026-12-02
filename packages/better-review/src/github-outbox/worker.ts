@@ -5,6 +5,7 @@ import type {
 } from "@better-review/shared";
 import { githubUnpostableRoots, isGithubRemoteResult } from "@better-review/shared";
 
+import { getOptionalCommentFeedRuntime } from "../comment-feed/runtime";
 import { OutboxDatabase } from "./database.js";
 import { expireOperation, queueDeadline } from "./lifecycle";
 import type {
@@ -377,6 +378,7 @@ export class OutboxWorker {
       };
     }
     if (this.stopped || this.store.compromised) return;
+    let syncedOperation: GithubOutboxOperation | undefined;
     this.store.transaction(() => {
       const op = this.store.get(sent.command.operationId)!;
       if (op.status !== "inflight" || op.revision !== sent.revision) return;
@@ -385,6 +387,7 @@ export class OutboxWorker {
         op.retryMode = "blocked";
         op.result = outcome.result;
         delete op.error;
+        syncedOperation = op;
       } else if (outcome.outcome === "rejected") {
         op.status = "retry-failed";
         // Never persist arbitrary adapter messages; only safe, worker-owned diagnostics.
@@ -427,6 +430,11 @@ export class OutboxWorker {
       }
       this.save(op);
     });
+    if (syncedOperation) {
+      try {
+        getOptionalCommentFeedRuntime()?.handleOutboxSynced(syncedOperation);
+      } catch {}
+    }
   }
   private async discoverThread(child: GithubOutboxOperation): Promise<void> {
     const action = child.command.action;

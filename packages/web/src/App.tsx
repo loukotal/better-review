@@ -1046,6 +1046,21 @@ const AppContent: Component = () => {
     setTimeout(wait, 0);
   };
 
+  let handledDeepLinkKey: string | undefined;
+  createEffect(() => {
+    const file = typeof searchParams.file === "string" ? searchParams.file : undefined;
+    if (!file || !changesActive() || loading() || !diff() || initialOrderPending()) return;
+    const rawLine = typeof searchParams.line === "string" ? Number(searchParams.line) : undefined;
+    const line = typeof rawLine === "number" && Number.isFinite(rawLine) ? rawLine : undefined;
+    const side =
+      searchParams.side === "LEFT" || searchParams.side === "RIGHT" ? searchParams.side : undefined;
+    const key = `${loadedPrUrl()}|${file}|${line ?? ""}|${side ?? ""}`;
+    if (handledDeepLinkKey === key) return;
+    if (!files().some((entry) => entry.name === file)) return;
+    handledDeepLinkKey = key;
+    setTimeout(() => scrollToFile(file, line, side), 0);
+  });
+
   const writeScope = () => {
     const url = loadedPrUrl();
     if (!url || url !== prUrl())

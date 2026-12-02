@@ -3,6 +3,7 @@ import { createSignal, Show } from "solid-js";
 import { useGithubQueue } from "../context/GithubQueueContext";
 import { Popover, Select } from "../design-system";
 import { GearIcon } from "../icons/gear-icon";
+import { commentFeedSettings, setCommentFeedSettings } from "../lib/comment-feed-settings";
 import { getGithubSyncTimeoutMs, setGithubSyncTimeoutMs } from "../lib/github-queue-settings";
 import { githubWrites } from "../lib/github-writes";
 import { setUiDisplay, UI_ZOOM_LEVELS, uiDisplay, type UiZoom } from "../lib/ui-display";
@@ -69,6 +70,24 @@ export function ReviewSettings(
               <option value={String(zoom)}>{zoom === 100 ? "100% (default)" : `${zoom}%`}</option>
             ))}
           </Select>
+        </label>
+        <label class="flex items-start gap-2 text-sm">
+          <input
+            type="checkbox"
+            class="mt-1 accent-accent"
+            name="show-comment-feed-on-reviews"
+            checked={commentFeedSettings().showOnReviewsPage}
+            onChange={(event) =>
+              setCommentFeedSettings({ showOnReviewsPage: event.currentTarget.checked })
+            }
+          />
+          <span>
+            Show PR comment feed on Reviews page
+            <span class="mt-1 block text-xs text-text-muted">
+              Display incoming comments on your PRs below the Reviews list. Feed remains available
+              in the top navigation.
+            </span>
+          </span>
         </label>
         <Show when={props.onAutomaticOrderChange}>
           <label class="flex items-start gap-2 text-sm">

@@ -16,6 +16,7 @@ import { ReviewSessionService } from "./agent-sessions";
 import { createAppUpdateChecker } from "./app-update";
 import { createAppUpdateControl } from "./app-update-control";
 import { runCommand } from "./command";
+import { startCommentFeedRuntime, stopCommentFeedRuntime } from "./comment-feed/runtime";
 import { corsMiddleware, getCorsHeaders, withCors } from "./cors";
 import { filterDiffByLineRange, type FileDiffMeta, type HunkInfo } from "./diff";
 import { GhService, type PrStatus } from "./gh/gh";
@@ -984,6 +985,12 @@ const main = Effect.gen(function* () {
     ),
   );
   yield* Effect.addFinalizer(() => Effect.promise(stopGithubOutboxRuntime));
+  yield* Effect.tryPromise(() => startCommentFeedRuntime()).pipe(
+    Effect.catch(() =>
+      Effect.logError("[comment-feed] Startup failed; comment feed is unavailable."),
+    ),
+  );
+  yield* Effect.addFinalizer(() => Effect.sync(stopCommentFeedRuntime));
 
   // Start the PR list background refresh loop (fetches every 15 min)
   yield* prListCache.backgroundLoop.pipe(

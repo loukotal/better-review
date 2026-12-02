@@ -29,7 +29,11 @@ export function Popover(props: {
   let panel!: HTMLDivElement;
   let trigger!: HTMLButtonElement;
   const [open, setOpen] = createSignal(false);
-  const [position, setPosition] = createSignal({ left: "0px", top: "0px" });
+  const [position, setPosition] = createSignal<{
+    left: string;
+    top: string;
+    bottom: string;
+  }>({ left: "0px", top: "0px", bottom: "auto" });
   const [availableHeight, setAvailableHeight] = createSignal(400);
   const place = () => {
     const rect = trigger.getBoundingClientRect();
@@ -38,11 +42,11 @@ export function Popover(props: {
     const above = rect.top - 20;
     const flip = below < 240 && above > below;
     const available = Math.max(80, flip ? above : below);
-    const height = Math.min(panel.scrollHeight || 400, available);
     setAvailableHeight(available);
     setPosition({
       left: `${Math.max(12, Math.min(props.align === "left" ? rect.left : rect.right - width, window.innerWidth - width - 12))}px`,
-      top: `${flip ? Math.max(12, rect.top - height - 8) : rect.bottom + 8}px`,
+      top: flip ? "auto" : `${rect.bottom + 8}px`,
+      bottom: flip ? `${Math.max(12, window.innerHeight - rect.top + 8)}px` : "auto",
     });
   };
   const close = () => {

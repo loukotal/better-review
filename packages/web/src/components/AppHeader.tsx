@@ -1,8 +1,12 @@
 import { A, useNavigate } from "@solidjs/router";
+import { useQuery } from "@tanstack/solid-query";
 import { Show, type JSX } from "solid-js";
 
 import { Button } from "../design-system";
+import { commentFeedSettings } from "../lib/comment-feed-settings";
+import { trpc } from "../lib/trpc";
 import { AppUpdateNotice } from "./AppUpdateNotice";
+import { COMMENT_FEED_QUERY_PREFIX } from "./CommentFeedSection";
 import { ReviewSettings } from "./ReviewSettings";
 import { ThemeToggle } from "./ThemeToggle";
 
@@ -19,6 +23,16 @@ export function AppHeader(props: {
   settings?: JSX.Element;
 }) {
   const navigate = useNavigate();
+  const unreadQuery = useQuery(() => ({
+    queryKey: [...COMMENT_FEED_QUERY_PREFIX, "unreadCount", commentFeedSettings().hideBots],
+    queryFn: () => trpc.commentFeed.unreadCount.query({ hideBots: commentFeedSettings().hideBots }),
+    enabled: !props.hideNavigation,
+    staleTime: 30_000,
+    refetchInterval: 60_000,
+    refetchIntervalInBackground: false,
+    retry: false,
+  }));
+  const unreadCount = () => unreadQuery.data?.unreadCount ?? 0;
   return (
     <header class="app-header shrink-0 border-b border-border bg-bg-surface">
       <div
@@ -82,6 +96,23 @@ export function AppHeader(props: {
                 class="rounded-md px-2 py-1.5 hover:text-text"
               >
                 Reviews
+              </A>
+
+              <A
+                href="/feed"
+                activeClass="bg-bg-elevated text-text"
+                inactiveClass="text-text-muted"
+                class="inline-flex items-center gap-1.5 rounded-md px-2 py-1.5 hover:text-text"
+              >
+                <span>Comments</span>
+                <Show when={unreadCount() > 0}>
+                  <span
+                    class="inline-flex min-w-4 items-center justify-center rounded-full bg-accent px-1 font-mono text-[10px] font-semibold leading-4 text-bg"
+                    aria-label={`${unreadCount()} unread comments`}
+                  >
+                    {unreadCount() > 99 ? "99+" : unreadCount()}
+                  </span>
+                </Show>
               </A>
 
               <A
