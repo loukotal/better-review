@@ -66,6 +66,15 @@ export function normalizeMalformedInlineCode(text: string): string {
   );
 }
 
+function decodeHtmlEntities(value: string): string {
+  return value
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&amp;/g, "&");
+}
+
 function escapeHtmlAttribute(value: string): string {
   return escapeHtmlText(value).replace(/"/g, "&quot;");
 }
@@ -162,7 +171,7 @@ function renderSafeImage({ href, title, text }: Tokens.Image): string {
 
   // Check if this is actually a video
   if (VIDEO_EXTENSIONS.test(safeHref)) {
-    return `<video src="${escapedSrcUrl}" controls class="${baseClasses} max-h-[400px]"${titleAttr}><a href="${escapedSrcUrl}" target="_blank" rel="noopener noreferrer">${text || "View video"}</a></video>`;
+    return `<video src="${escapedSrcUrl}" controls class="${baseClasses} max-h-[400px]"${titleAttr}><a href="${escapedSrcUrl}" target="_blank" rel="noopener noreferrer">${escapeHtmlText(text || "View video")}</a></video>`;
   }
 
   // Unknown GitHub assets are rendered as links until we know the media type safely.
@@ -173,19 +182,31 @@ function renderSafeImage({ href, title, text }: Tokens.Image): string {
   return `<img src="${escapedSrcUrl}" alt="${escapedText}"${titleAttr} class="${baseClasses}" loading="lazy" />`;
 }
 
-function renderSafeLink({ href, title, text }: Tokens.Link): string {
+// `text` is the raw markdown source of the link label, so never interpolate it.
+// Render the label tokens through the (safe) inline renderer instead, which keeps
+// nested formatting while escaping raw HTML via renderSafeHtml.
+function renderSafeLink(this: Renderer, { href, title, text, tokens }: Tokens.Link): string {
+  const label = tokens ? this.parser.parseInline(tokens) : escapeHtmlText(text);
   const safeHref = getSafeUrl(href);
-  if (!safeHref) return text;
+  if (!safeHref) return label;
 
   const escapedHref = escapeHtmlAttribute(safeHref);
   const titleAttr = title ? ` title="${escapeHtmlAttribute(title)}"` : "";
   const isExternal = /^https?:\/\//i.test(safeHref);
   const targetAttrs = isExternal ? ' target="_blank" rel="noopener noreferrer"' : "";
-  return `<a href="${escapedHref}"${titleAttr}${targetAttrs}>${text}</a>`;
+  return `<a href="${escapedHref}"${titleAttr}${targetAttrs}>${label}</a>`;
 }
 
 function renderSafeHtml(token: Tokens.HTML | Tokens.Tag): string {
   return escapeHtmlText(token.text);
+}
+
+// marked marks text that follows an inline <pre>/<code>/<kbd>/<script> tag as
+// pre-escaped and would emit it verbatim. Those tags are escaped by renderSafeHtml,
+// so their contents must be escaped too.
+function renderSafeText(this: Renderer, token: Tokens.Text | Tokens.Escape): string {
+  if ("escaped" in token && token.escaped) return escapeHtmlText(token.text);
+  return defaultTextRenderer.call(this, token);
 }
 
 function renderCodeSpan(token: Tokens.Codespan): string {
@@ -193,7 +214,10 @@ function renderCodeSpan(token: Tokens.Codespan): string {
   return `<code${addedClass}>${escapeHtmlText(token.text)}</code>`;
 }
 
+const defaultTextRenderer = marked.Renderer.prototype.text;
+
 export function applySafeMarkdownRenderer(renderer: Renderer): Renderer {
+  renderer.text = renderSafeText;
   renderer.link = renderSafeLink;
   renderer.image = renderSafeImage;
   renderer.html = renderSafeHtml;
@@ -277,8 +301,9 @@ function processGitHubRefs(html: string, ctx: GitHubContext | null): string {
 
     // Process #123 issue refs (only with context)
     if (ctx) {
+      const repoPath = `${encodeURIComponent(ctx.owner)}/${encodeURIComponent(ctx.repo)}`;
       text = text.replace(GITHUB_ISSUE_REF, (_match, number) => {
-        return `<a href="${baseUrl}/${ctx.owner}/${ctx.repo}/issues/${number}" target="_blank" rel="noopener noreferrer" class="text-accent hover:underline">#${number}</a>`;
+        return `<a href="${baseUrl}/${repoPath}/issues/${number}" target="_blank" rel="noopener noreferrer" class="text-accent hover:underline">#${number}</a>`;
       });
 
       // Process commit SHAs (only with context)
@@ -288,7 +313,7 @@ function processGitHubRefs(html: string, ctx: GitHubContext | null): string {
         // Only process if it looks like a commit SHA (hex chars only, reasonable length)
         if (sha.length >= 7 && sha.length <= 40) {
           const shortSha = sha.slice(0, 7);
-          return `<a href="${baseUrl}/${ctx.owner}/${ctx.repo}/commit/${sha}" target="_blank" rel="noopener noreferrer" class="font-mono text-accent hover:underline">${shortSha}</a>`;
+          return `<a href="${baseUrl}/${repoPath}/commit/${sha}" target="_blank" rel="noopener noreferrer" class="font-mono text-accent hover:underline">${shortSha}</a>`;
         }
         return match;
       });
@@ -346,9 +371,12 @@ function convertMediaLinksToMedia(html: string): string {
   // Match <a> tags where href equals the link text (auto-linked URLs) and href is a media URL
   // Pattern: <a href="URL">URL</a> where both URLs are the same
   return html.replace(/<a\s+href="([^"]+)"[^>]*>([^<]+)<\/a>/g, (match, href, text) => {
+    // Both captures are HTML-escaped; compare and rebuild from the decoded URL so
+    // createMediaElement's own escaping is not applied twice.
+    const url = decodeHtmlEntities(href);
     // Only convert if the link text matches the href (auto-linked URL) and it's a media URL
-    if (href === text && isMediaUrl(href)) {
-      return createMediaElement(href);
+    if (url === decodeHtmlEntities(text) && isMediaUrl(url)) {
+      return createMediaElement(url);
     }
     return match;
   });

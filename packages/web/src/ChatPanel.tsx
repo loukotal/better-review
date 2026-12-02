@@ -4,6 +4,7 @@ import {
   createSignal,
   createEffect,
   For,
+  Index,
   Show,
   Switch,
   Match,
@@ -1053,27 +1054,32 @@ export function ChatPanel(props: ChatPanelProps) {
     streaming?: boolean;
     revision?: string;
   }) {
-    if (contentProps.role === "user") {
-      return <span class="whitespace-pre-wrap">{contentProps.content}</span>;
-    }
-
-    // Parse assistant messages for special tokens
-    const parsed = parseReviewTokens(
-      contentProps.streaming
-        ? sanitizeStreamingReviewTokens(contentProps.content)
-        : contentProps.content,
+    // Parse assistant messages for special tokens. Props are read reactively so the live
+    // answer re-renders on every streamed delta; Index keeps segment views mounted.
+    const segments = createMemo(
+      () =>
+        parseReviewTokens(
+          contentProps.streaming
+            ? sanitizeStreamingReviewTokens(contentProps.content)
+            : contentProps.content,
+        ).segments,
     );
 
     return (
-      <For each={parsed.segments}>
-        {(segment) => (
-          <MessageSegmentView
-            segment={segment}
-            streaming={contentProps.streaming}
-            revision={contentProps.revision}
-          />
-        )}
-      </For>
+      <Show
+        when={contentProps.role !== "user"}
+        fallback={<span class="whitespace-pre-wrap">{contentProps.content}</span>}
+      >
+        <Index each={segments()}>
+          {(segment) => (
+            <MessageSegmentView
+              segment={segment()}
+              streaming={contentProps.streaming}
+              revision={contentProps.revision}
+            />
+          )}
+        </Index>
+      </Show>
     );
   }
 

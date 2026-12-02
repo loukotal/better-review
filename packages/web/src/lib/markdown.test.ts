@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { normalizeMalformedInlineCode, parseMarkdown } from "./markdown";
+import {
+  applySafeMarkdownRenderer,
+  marked,
+  normalizeMalformedInlineCode,
+  parseMarkdown,
+} from "./markdown";
 
 test("sanitizes dangerous markdown html", () => {
   const html = parseMarkdown('![x" onerror="alert(1)](https://example.com/x.png)');
@@ -108,4 +113,71 @@ test("falls back to escaped code for unsupported mermaid", () => {
 
   assert.match(html, /<pre><code class="markdown-code-block language-mermaid">/);
   assert.match(html, /this is not a diagram/);
+});
+
+test("escapes raw html inside link text", () => {
+  const html = parseMarkdown("[<img src=x onerror=alert(1)>](https://example.com)");
+
+  assert.doesNotMatch(html, /<img/);
+  assert.match(
+    html,
+    /<a href="https:\/\/example\.com"[^>]*>&lt;img src=x onerror=alert\(1\)&gt;<\/a>/,
+  );
+});
+
+test("escapes link text when the url is unsafe", () => {
+  const html = parseMarkdown("[<img src=x onerror=alert(1)>](javascript:alert(1))");
+
+  assert.doesNotMatch(html, /<img/);
+  assert.doesNotMatch(html, /<a\b/);
+  assert.match(html, /&lt;img src=x onerror=alert\(1\)&gt;/);
+});
+
+test("escapes video fallback text", () => {
+  const html = parseMarkdown("![<img src=x onerror=alert(1)>](https://example.com/clip.mp4)");
+
+  assert.match(html, /<video /);
+  assert.doesNotMatch(html, /<img/);
+  assert.match(html, /<a [^>]*>&lt;img src=x onerror=alert\(1\)&gt;<\/a><\/video>/);
+});
+
+test("keeps nested formatting in link text", () => {
+  const html = parseMarkdown("[**bold** `code`](https://x)");
+
+  assert.match(html, /<a href="https:\/\/x"[^>]*><strong>bold<\/strong> <code>code<\/code><\/a>/);
+});
+
+test("renders images inside links", () => {
+  const html = parseMarkdown("[![shot](https://example.com/a.png)](https://example.com)");
+
+  assert.match(
+    html,
+    /<a href="https:\/\/example\.com"[^>]*><img src="https:\/\/example\.com\/a\.png" alt="shot"/,
+  );
+});
+
+test("escapes text that follows an inline raw-text tag", () => {
+  const html = parseMarkdown("<kbd>hi <img src=x onerror=alert(1)//");
+
+  assert.doesNotMatch(html, /<img/);
+  assert.match(html, /&lt;kbd&gt;hi &lt;img src=x onerror=alert\(1\)\/\//);
+});
+
+test("embeds auto-linked media urls with query strings without double escaping", () => {
+  const html = parseMarkdown("https://example.com/a.png?x=1&y=2");
+
+  assert.match(html, /<img src="https:\/\/example\.com\/a\.png\?x=1&amp;y=2"/);
+});
+
+test("applySafeMarkdownRenderer escapes link text for standalone renderers", () => {
+  const renderer = applySafeMarkdownRenderer(new marked.Renderer());
+  const originalLink = renderer.link.bind(renderer);
+  renderer.link = (token) => originalLink(token);
+  const html = marked.parse(
+    "[<img src=x onerror=alert(1)>](https://example.com) [**ok**](https://x) <kbd>a <img src=x onerror=1//",
+    { async: false, renderer },
+  ) as string;
+
+  assert.doesNotMatch(html, /<img/);
+  assert.match(html, /<a href="https:\/\/x"[^>]*><strong>ok<\/strong><\/a>/);
 });
