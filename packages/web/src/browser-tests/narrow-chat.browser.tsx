@@ -1,5 +1,6 @@
 import { render } from "solid-js/web";
 
+import { ChatMessage } from "../components/ChatMessage";
 import { SelectionQuestionMessage } from "../components/SelectionQuestionMessage";
 import { formatSelectionQuestion } from "../lib/ask-ai-selection";
 import { createAssertions } from "./assertions";
@@ -37,11 +38,24 @@ export async function testNarrowChatLayoutInBrowser() {
   const dispose = render(
     () => (
       <div class="space-y-4">
-        <SelectionQuestionMessage
-          content={"Ordinary chat message with a long reference: " + "unbroken".repeat(35)}
-          onNavigate={() => {}}
-        />
-        <SelectionQuestionMessage content={source} onNavigate={() => {}} />
+        <ChatMessage role="user">
+          <SelectionQuestionMessage
+            content={"Ordinary chat message with a long reference: " + "unbroken".repeat(35)}
+            onNavigate={() => {}}
+          />
+        </ChatMessage>
+        <ChatMessage role="assistant">
+          <p>This is the agent’s response.</p>
+        </ChatMessage>
+        <ChatMessage role="user">
+          <SelectionQuestionMessage content={source} onNavigate={() => {}} />
+        </ChatMessage>
+        <ChatMessage role="user">
+          <p>Short question?</p>
+        </ChatMessage>
+        <ChatMessage role="assistant" live>
+          <p>Writing a response…</p>
+        </ChatMessage>
       </div>
     ),
     host,
@@ -55,6 +69,27 @@ export async function testNarrowChatLayoutInBrowser() {
         await document.fonts.ready;
         await new Promise(requestAnimationFrame);
         const pre = host.querySelector("pre")!;
+        const users = host.querySelectorAll<HTMLElement>('[aria-label="Your message"]');
+        const agent = host.querySelector<HTMLElement>('[aria-label="Assistant response"]')!;
+        const live = host.querySelector<HTMLElement>('[aria-label="Current assistant response"]')!;
+        const short = users[users.length - 1]!;
+        check(
+          Array.from(users).every((user) => user.firstElementChild?.textContent === "You"),
+          "all user turns have a visible speaker label",
+        );
+        check(
+          agent.firstElementChild?.textContent === "Agent" &&
+            live.firstElementChild?.textContent === "Agent",
+          "saved and streaming responses identify the agent",
+        );
+        check(
+          short.getBoundingClientRect().left > agent.getBoundingClientRect().left,
+          "short user messages align to the right",
+        );
+        check(
+          getComputedStyle(short).backgroundColor !== getComputedStyle(agent).backgroundColor,
+          "user messages have a distinct surface",
+        );
         check(host.scrollWidth <= host.clientWidth, `${width}px: transcript must not overflow`);
         check(
           pre.getBoundingClientRect().right <= host.getBoundingClientRect().right,

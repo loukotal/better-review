@@ -19,6 +19,7 @@ import {
 import { type StoredSession, type ReviewModelIntent } from "@better-review/shared";
 
 import { AnnotationBlock } from "./components/AnnotationBlock";
+import { ChatMessage } from "./components/ChatMessage";
 import { FileLink } from "./components/FileLink";
 import { ModelSelector } from "./components/ModelSelector";
 import { ReviewActions } from "./components/ReviewActions";
@@ -1461,7 +1462,7 @@ export function ChatPanel(props: ChatPanelProps) {
         ref={(el) => {
           _messagesContainer = el;
         }}
-        class="flex-1 overflow-y-auto px-4 py-3 space-y-2"
+        class="flex-1 overflow-y-auto px-4 py-3 space-y-5"
       >
         <Show when={!props.prUrl}>
           <div class="text-center py-8">
@@ -1514,7 +1515,7 @@ export function ChatPanel(props: ChatPanelProps) {
             <Show
               when={group.role === "user"}
               fallback={
-                <section class="min-w-0 space-y-3 py-2" aria-label="Assistant response">
+                <ChatMessage role="assistant">
                   <Show when={!isLiveGroup(group.id)}>
                     <Activity tools={group.messages.flatMap((message) => message.toolCalls)} />
                     <Show when={group.messages.some((message) => message.reasoning?.trim())}>
@@ -1537,20 +1538,17 @@ export function ChatPanel(props: ChatPanelProps) {
                       </div>
                     )}
                   </For>
-                </section>
+                </ChatMessage>
               }
             >
-              <div class="border-t border-border pt-4 pb-2 text-sm">
+              <ChatMessage role="user">
                 <Show
                   when={reviewRequestLabel(group.messages[0]!.content)}
                   fallback={
-                    <div class="space-y-1">
-                      <span class="text-xs text-text-faint">You</span>
-                      <SelectionQuestionMessage
-                        content={group.messages[0]!.content}
-                        onNavigate={navigateSelectionSource}
-                      />
-                    </div>
+                    <SelectionQuestionMessage
+                      content={group.messages[0]!.content}
+                      onNavigate={navigateSelectionSource}
+                    />
                   }
                 >
                   {(label) => (
@@ -1564,7 +1562,7 @@ export function ChatPanel(props: ChatPanelProps) {
                     </details>
                   )}
                 </Show>
-              </div>
+              </ChatMessage>
             </Show>
           )}
         </For>
@@ -1577,7 +1575,7 @@ export function ChatPanel(props: ChatPanelProps) {
             chat.activeTools().length > 0
           }
         >
-          <section class="min-w-0 space-y-3 py-2" aria-label="Current assistant response">
+          <ChatMessage role="assistant" live>
             <Show when={chat.isStreaming()}>
               <div class="flex items-center gap-2 text-xs text-text-muted" role="status">
                 <span class="size-1.5 rounded-full bg-accent" />
@@ -1608,7 +1606,7 @@ export function ChatPanel(props: ChatPanelProps) {
                 />
               </div>
             </Show>
-          </section>
+          </ChatMessage>
         </Show>
       </div>
 
