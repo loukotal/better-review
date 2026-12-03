@@ -90,9 +90,15 @@ export async function serveStatic(staticDir: string, pathname: string): Promise<
   const resolved = resolveStaticFilePath(staticDir, pathname);
   if (resolved) {
     if (await fileExists(resolved)) {
-      return fileResponse(resolved);
+      const cacheControl = pathname.startsWith("/assets/")
+        ? "public, max-age=31536000, immutable"
+        : "no-cache";
+      return fileResponse(resolved, { "Cache-Control": cacheControl });
     }
   }
 
-  return fileResponse(path.join(staticDir, "index.html"), { "Content-Type": "text/html" });
+  return fileResponse(path.join(staticDir, "index.html"), {
+    "Content-Type": "text/html",
+    "Cache-Control": "no-cache",
+  });
 }

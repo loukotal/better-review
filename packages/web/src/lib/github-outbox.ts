@@ -119,7 +119,10 @@ export function createGithubOutbox(options: {
   let active: GithubPrScope | undefined;
   let visible = false;
   let heartbeatTimer: ReturnType<typeof setInterval> | undefined;
-  let pollTimer: ReturnType<typeof setInterval> | undefined;
+  let pollTimer: ReturnType<typeof setTimeout> | undefined;
+  let recoveryTimer: ReturnType<typeof setTimeout> | undefined;
+  let wakeRecovery: (() => void) | undefined;
+  let wakeActivePoll: (() => void) | undefined;
   let detachVisibility: (() => void) | undefined;
   let heartbeatChain: Promise<void> = Promise.resolve();
   let stopRecovery: (() => void) | undefined;
@@ -172,6 +175,8 @@ export function createGithubOutbox(options: {
   const localDeadline = (entry: GithubAdmission) => githubAdmissionDeadline(entry, now);
 
   const emit = () => {
+    wakeRecovery?.();
+    wakeActivePoll?.();
     for (const listener of listeners) listener();
   };
   function state(scope: GithubPrScope): GithubOutboxScopeState {
@@ -742,9 +747,46 @@ export function createGithubOutbox(options: {
     recoveryError = update.error;
     emit();
   }
+  function scopeHasActiveWork(value: GithubOutboxScopeState | undefined): boolean {
+    if (!value) return false;
+    if (value.error) return true;
+    if (value.admissions.some((entry) => !entry.backendOwned)) return true;
+    for (const operation of value.operations.values()) {
+      if (
+        operation.status === "queued" ||
+        operation.status === "inflight" ||
+        operation.status === "retry-failed" ||
+        operation.status === "uncertain"
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+  function hasPendingWork(targetScope?: GithubPrScope): boolean {
+    if (targetScope) return scopeHasActiveWork(states.get(normalizeGithubPrScope(targetScope).url));
+    if (recoveryError) return true;
+    for (const value of states.values()) {
+      if (scopeHasActiveWork(value)) return true;
+    }
+    return false;
+  }
   function startRecovery(onUpdate?: (update: GithubRecoveryUpdate) => void) {
     if (closed) throw new Error("GitHub outbox is closed");
     if (stopRecovery) return stopRecovery;
+    const activeMs = options.pollMs ?? 2_000;
+    const idleMs = options.pollMs ?? 30_000;
+    let scheduledIdle = false;
+    const scheduleNext = () => {
+      clearTimeout(recoveryTimer);
+      if (stopRecovery !== stop || closed) return;
+      const hidden = typeof document !== "undefined" && document.visibilityState === "hidden";
+      const busy = hasPendingWork();
+      scheduledIdle = !busy || hidden;
+      const delay =
+        options.pollMs !== undefined ? options.pollMs : scheduledIdle ? idleMs : activeMs;
+      recoveryTimer = setTimeout(run, delay);
+    };
     const run = () => {
       emit(); // publish elapsed deadlines even while an admission HTTP request is held
       void recoverAll()
@@ -754,11 +796,20 @@ export function createGithubOutbox(options: {
         })
         .then(() => {
           if (stopRecovery === stop) onUpdate?.(getRecoveryUpdate());
-        });
+        })
+        .finally(scheduleNext);
     };
-    const timer = setInterval(run, options.pollMs ?? 2_000);
+    wakeRecovery = () => {
+      if (scheduledIdle && hasPendingWork()) {
+        scheduledIdle = false;
+        clearTimeout(recoveryTimer);
+        recoveryTimer = setTimeout(run, activeMs);
+      }
+    };
     const stop = () => {
-      clearInterval(timer);
+      clearTimeout(recoveryTimer);
+      recoveryTimer = undefined;
+      wakeRecovery = undefined;
       if (stopRecovery === stop) stopRecovery = undefined;
     };
     stopRecovery = stop;
@@ -799,7 +850,9 @@ export function createGithubOutbox(options: {
     if (scope) state(scope);
     if (active) background(heartbeat(active, false), active);
     clearInterval(heartbeatTimer);
-    clearInterval(pollTimer);
+    clearTimeout(pollTimer);
+    pollTimer = undefined;
+    wakeActivePoll = undefined;
     detachVisibility?.();
     active = scope ? normalizeGithubPrScope(scope) : undefined;
     visible = isVisible;
@@ -812,9 +865,31 @@ export function createGithubOutbox(options: {
       if (visible) background(heartbeat(captured, true), captured);
     }, 15_000);
     // Active PR UI refresh. Global admission recovery has its own app lifecycle.
-    pollTimer = setInterval(() => {
-      if (visible) refreshActiveScope(captured);
-    }, options.pollMs ?? 2_000);
+    const activeMs = options.pollMs ?? 2_000;
+    const idleMs = options.pollMs ?? 30_000;
+    let activeScheduledIdle = false;
+    const scheduleActivePoll = () => {
+      clearTimeout(pollTimer);
+      if (closed || active?.url !== captured.url) return;
+      const busy = hasPendingWork(captured);
+      activeScheduledIdle = !busy;
+      const delay = options.pollMs !== undefined ? options.pollMs : busy ? activeMs : idleMs;
+      pollTimer = setTimeout(() => {
+        if (visible) refreshActiveScope(captured);
+        scheduleActivePoll();
+      }, delay);
+    };
+    wakeActivePoll = () => {
+      if (activeScheduledIdle && hasPendingWork(captured)) {
+        activeScheduledIdle = false;
+        clearTimeout(pollTimer);
+        pollTimer = setTimeout(() => {
+          if (visible) refreshActiveScope(captured);
+          scheduleActivePoll();
+        }, activeMs);
+      }
+    };
+    scheduleActivePoll();
     if (typeof document !== "undefined") {
       const change = () => setVisible(document.visibilityState === "visible");
       const hide = () => setVisible(false);
@@ -1025,7 +1100,8 @@ export function createGithubOutbox(options: {
       for (const cancel of cancelAdmissions) cancel();
       stopRecovery?.();
       clearInterval(heartbeatTimer);
-      clearInterval(pollTimer);
+      clearTimeout(pollTimer);
+      clearTimeout(recoveryTimer);
       detachVisibility?.();
       if (active) await heartbeat(active, false).catch(() => {});
       await Promise.allSettled(flights.values());

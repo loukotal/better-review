@@ -64,13 +64,16 @@ export const makeReviewSessionService = Effect.gen(function* () {
     listSessions: (scope?: string) =>
       Effect.gen(function* () {
         const sessionIds = yield* store.list(REVIEW_SESSIONS_NAMESPACE);
-        const sessions = yield* Effect.forEach(sessionIds, (sessionId) =>
-          store.get<ReviewSession>(REVIEW_SESSIONS_NAMESPACE, sessionId).pipe(
-            // One unreadable session file (already logged by the store) must not hide the rest.
-            Effect.catch((error) =>
-              error instanceof StoreCorruptError ? Effect.succeed(null) : Effect.fail(error),
+        const sessions = yield* Effect.forEach(
+          sessionIds,
+          (sessionId) =>
+            store.get<ReviewSession>(REVIEW_SESSIONS_NAMESPACE, sessionId).pipe(
+              // One unreadable session file (already logged by the store) must not hide the rest.
+              Effect.catch((error) =>
+                error instanceof StoreCorruptError ? Effect.succeed(null) : Effect.fail(error),
+              ),
             ),
-          ),
+          { concurrency: 16 },
         );
 
         return sessions

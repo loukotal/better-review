@@ -28,6 +28,18 @@ import {
   validatePrUrl,
 } from "./transport";
 
+const CURRENT_USER_CACHE_TTL_MS = 5 * 60 * 1000;
+let cachedCurrentUser: { login: string; expiresAt: number } | undefined;
+let inFlightCurrentUser: Promise<string> | undefined;
+
+const FILE_CONTENT_CACHE_MAX = 256;
+const fileContentCache = new Map<string, string | null>();
+const COMMIT_SHA_RE = /^[0-9a-f]{40}$/i;
+
+function isImmutableCommitSha(ref: string): boolean {
+  return COMMIT_SHA_RE.test(ref);
+}
+
 const hasPatch = (file: PullRequestFile): file is PullRequestFile & { patch: string } =>
   typeof file.patch === "string" && file.patch.length > 0;
 
@@ -305,7 +317,25 @@ export const ghPullRequestMethods = {
 
   getCurrentUser: () =>
     Effect.gen(function* () {
-      return (yield* runGh("api", "user", "--jq", ".login")).trim();
+      const now = Date.now();
+      if (cachedCurrentUser && now < cachedCurrentUser.expiresAt) {
+        return cachedCurrentUser.login;
+      }
+      if (!inFlightCurrentUser) {
+        inFlightCurrentUser = Effect.runPromise(runGh("api", "user", "--jq", ".login"))
+          .then((stdout) => {
+            const login = stdout.trim();
+            cachedCurrentUser = { login, expiresAt: Date.now() + CURRENT_USER_CACHE_TTL_MS };
+            return login;
+          })
+          .finally(() => {
+            inFlightCurrentUser = undefined;
+          });
+      }
+      return yield* Effect.tryPromise({
+        try: () => inFlightCurrentUser!,
+        catch: (error) => (error instanceof Error ? error : new Error(String(error))),
+      });
     }).pipe(
       Effect.mapError((cause) => new GhError({ command: "getCurrentUser", cause })),
       Effect.withSpan("GhService.getCurrentUser"),
@@ -628,12 +658,30 @@ export const ghPullRequestMethods = {
 
   getFileContent: (params: { owner: string; repo: string; path: string; ref: string }) =>
     Effect.gen(function* () {
+      const cacheKey = isImmutableCommitSha(params.ref)
+        ? `${params.owner}/${params.repo}@${params.ref}:${params.path}`
+        : null;
+      if (cacheKey && fileContentCache.has(cacheKey)) {
+        const cached = fileContentCache.get(cacheKey)!;
+        fileContentCache.delete(cacheKey);
+        fileContentCache.set(cacheKey, cached);
+        return cached;
+      }
+
       const result = yield* runGh(
         "api",
         `repos/${params.owner}/${params.repo}/contents/${params.path}?ref=${params.ref}`,
         "-H",
         "Accept: application/vnd.github.raw+json",
       ).pipe(Effect.catch(() => Effect.succeed(null)));
+
+      if (cacheKey) {
+        if (fileContentCache.size >= FILE_CONTENT_CACHE_MAX) {
+          const oldestKey = fileContentCache.keys().next().value;
+          if (oldestKey !== undefined) fileContentCache.delete(oldestKey);
+        }
+        fileContentCache.set(cacheKey, result);
+      }
       return result;
     }).pipe(
       Effect.mapError((cause) => new GhError({ command: "getFileContent", cause })),

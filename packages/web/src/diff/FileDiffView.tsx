@@ -132,6 +132,7 @@ interface FileDiffViewProps {
   workerPool: WorkerPoolManager;
   scrollContainer?: HTMLElement;
   activeSearchMatch?: { line: number; side: "LEFT" | "RIGHT"; query: string };
+  lazyMount?: boolean;
   readOnly?: boolean;
 }
 
@@ -520,6 +521,7 @@ export function FileDiffView(props: FileDiffViewProps) {
     cancelFocus?.();
     instance?.setSelectedLines(null);
     setCollapsed(false);
+    ensureMounted();
     const side = target.side === "LEFT" ? "deletions" : "additions";
     cancelFocus = focusRenderedLine({
       findRow: () => {
@@ -571,12 +573,12 @@ export function FileDiffView(props: FileDiffViewProps) {
     }
     if (!query || !match) return;
 
-    const lowerQuery = query.toLocaleLowerCase();
+    const lowerQuery = query.toLowerCase();
     const codes = shadowRoot.querySelectorAll<HTMLElement>(
       `[data-line="${match.line}"], [data-alt-line="${match.line}"]`,
     );
     for (const code of codes) {
-      if (!code.textContent?.toLocaleLowerCase().includes(lowerQuery)) continue;
+      if (!code.textContent?.toLowerCase().includes(lowerQuery)) continue;
       code.dataset.diffSearchLine = "";
       code.style.setProperty("outline", "2px solid #facc15");
       code.style.setProperty("outline-offset", "-2px");
@@ -589,7 +591,7 @@ export function FileDiffView(props: FileDiffViewProps) {
 
       for (const textNode of textNodes) {
         const text = textNode.data;
-        const lowerText = text.toLocaleLowerCase();
+        const lowerText = text.toLowerCase();
         let start = lowerText.indexOf(lowerQuery);
         if (start === -1) continue;
 
@@ -614,7 +616,10 @@ export function FileDiffView(props: FileDiffViewProps) {
   createEffect(
     on(
       () => props.activeSearchMatch,
-      () => highlightSearchMatch(),
+      (match) => {
+        if (match) ensureMounted();
+        highlightSearchMatch();
+      },
       { defer: true },
     ),
   );
@@ -1073,12 +1078,45 @@ export function FileDiffView(props: FileDiffViewProps) {
       instance.getFileContainer()!.dataset.expandedHead = expandedSourceRefs.headSha ?? "";
   };
 
+  let mountObserver: IntersectionObserver | undefined;
+
+  const ensureMounted = () => {
+    if (instance || !_containerRef?.isConnected) return;
+    mountObserver?.disconnect();
+    mountObserver = undefined;
+    _containerRef.style.minHeight = "";
+    createInstance(_containerRef);
+  };
+
   const renderDiff = (el: HTMLDivElement) => {
     _containerRef = el;
+    mountObserver?.disconnect();
+    mountObserver = undefined;
+    if (
+      props.lazyMount &&
+      !props.highlightedLine &&
+      !props.activeSearchMatch &&
+      !props.findingComment &&
+      typeof IntersectionObserver !== "undefined"
+    ) {
+      const estimatedLines = Math.max(3, Math.min(totalLines(), 120));
+      el.style.minHeight = `${estimatedLines * diffCodeMetrics(uiDisplay()).lineHeight}px`;
+      mountObserver = new IntersectionObserver(
+        (entries) => {
+          if (entries.some((entry) => entry.isIntersecting)) ensureMounted();
+        },
+        { root: props.scrollContainer ?? null, rootMargin: "900px 0px" },
+      );
+      mountObserver.observe(el);
+      return;
+    }
+    el.style.minHeight = "";
     createInstance(el);
   };
 
   onCleanup(() => {
+    mountObserver?.disconnect();
+    mountObserver = undefined;
     cancelFocus?.();
     instance?.cleanUp();
     // Queued comment/annotation rerenders may still fire after this view unmounts.
@@ -1108,6 +1146,8 @@ export function FileDiffView(props: FileDiffViewProps) {
       () => collapsed(),
       (isCollapsed, wasCollapsed) => {
         if (isCollapsed) {
+          mountObserver?.disconnect();
+          mountObserver = undefined;
           cancelFocus?.();
           hideCandidate();
         }

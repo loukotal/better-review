@@ -8,8 +8,12 @@ function hashRevision(value: string, seed: number): string {
   return (hash >>> 0).toString(16).padStart(8, "0");
 }
 
+const revisionCache = new WeakMap<FileDiffMetadata, string>();
+
 /** Stable identity for exactly the patch a reviewer marked as read. */
 export function getFileRevision(file: FileDiffMetadata): string {
+  const cached = revisionCache.get(file);
+  if (cached !== undefined) return cached;
   const contents = JSON.stringify({
     name: file.name,
     prevName: file.prevName,
@@ -23,5 +27,7 @@ export function getFileRevision(file: FileDiffMetadata): string {
       hunk.deletionCount,
     ]),
   });
-  return `${hashRevision(contents, 0x811c9dc5)}${hashRevision(contents, 0x9e3779b9)}`;
+  const revision = `${hashRevision(contents, 0x811c9dc5)}${hashRevision(contents, 0x9e3779b9)}`;
+  revisionCache.set(file, revision);
+  return revision;
 }

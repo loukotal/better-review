@@ -15,6 +15,18 @@ function formatRequestPath(url: URL): string {
   return redacted.pathname + redacted.search;
 }
 
+const VERBOSE_REQUEST_LOGS = process.env.BETTER_REVIEW_VERBOSE_LOGS === "1";
+const QUIET_POLL_PATHS = new Set([
+  "/api/sessions/healthcheck",
+  "/api/trpc/githubOutbox.pending",
+  "/api/trpc/githubOutbox.identity",
+  "/api/trpc/githubOutbox.heartbeat",
+  "/api/trpc/githubOutbox.snapshot",
+  "/api/trpc/prReview.automaticStatuses",
+  "/api/trpc/commentFeed.unreadCount",
+  "/api/trpc/reviewPresence.heartbeat",
+]);
+
 // Note: besides logging, the wrapper also enforces API auth before running the handler.
 function loggedHandler<T extends (req: Request) => Response | Promise<Response>>(
   handler: T,
@@ -28,17 +40,21 @@ function loggedHandler<T extends (req: Request) => Response | Promise<Response>>
     const start = Date.now();
     const quietPendingResultPoll =
       method === "GET" && /^\/api\/sessions\/[^/]+\/result(?:\?|$)/.test(path);
+    const quietRoutinePoll = !VERBOSE_REQUEST_LOGS && QUIET_POLL_PATHS.has(url.pathname);
 
     if (!quietPendingResultPoll) {
       activeRequests.set(id, { method, path, start });
-      console.log(`[req] --> ${method} ${path} (id=${id})`);
+      if (VERBOSE_REQUEST_LOGS) {
+        console.log(`[req] --> ${method} ${path} (id=${id})`);
+      }
     }
 
     const cleanup = (status: number) => {
       activeRequests.delete(id);
       if (quietPendingResultPoll && status === 204) return;
       const duration = Date.now() - start;
-      console.log(`[req] <-- ${method} ${path} ${status} ${duration}ms (id=${id})`);
+      if (quietRoutinePoll && status < 400 && duration < 500) return;
+      console.log(`[req] ${method} ${path} ${status} ${duration}ms`);
     };
 
     try {

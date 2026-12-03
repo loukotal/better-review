@@ -1,4 +1,4 @@
-import { createSignal, For, Show } from "solid-js";
+import { createMemo, createSignal, For, Show } from "solid-js";
 
 import type { PrDetail } from "@better-review/shared";
 
@@ -37,17 +37,32 @@ export function PrOverview(props: {
   });
   const metadata = () =>
     props.detail?.metadata.status === "available" ? props.detail.metadata.data : undefined;
-  const reviewComments = () =>
-    props.githubView?.comments.filter((comment) => {
-      if (comment.ref.kind !== "review-comment" || comment.deleted) return false;
-      const thread = githubThreadForComment(
-        comment,
-        props.githubView?.threads ?? [],
-        props.operations,
-        props.githubView?.comments,
-      );
-      return !unresolved() || resolution(comment, thread) === false;
-    }) ?? [];
+  const reviewComments = createMemo(
+    () =>
+      props.githubView?.comments.filter((comment) => {
+        if (comment.ref.kind !== "review-comment" || comment.deleted) return false;
+        const thread = githubThreadForComment(
+          comment,
+          props.githubView?.threads ?? [],
+          props.operations,
+          props.githubView?.comments,
+        );
+        return !unresolved() || resolution(comment, thread) === false;
+      }) ?? [],
+  );
+  const reviewCommentByKey = createMemo(() => {
+    const map = new Map<string, NonNullable<typeof props.githubView>["comments"][number]>();
+    for (const comment of reviewComments()) map.set(comment.key, comment);
+    return map;
+  });
+  const groupedReviewComments = createMemo(() =>
+    groupGithubReviewComments(reviewComments(), props.operations),
+  );
+  const reviewGroupByRootKey = createMemo(() => {
+    const map = new Map<string, ReturnType<typeof groupGithubReviewComments>[number]>();
+    for (const group of groupedReviewComments()) map.set(group.root.key, group);
+    return map;
+  });
   function resolution(
     comment: NonNullable<typeof props.githubView>["comments"][number],
     thread = githubThreadForComment(
@@ -336,9 +351,7 @@ export function PrOverview(props: {
           </p>
         </Show>
         <For
-          each={groupGithubReviewComments(reviewComments(), props.operations).map(
-            (group) => group.root.key,
-          )}
+          each={groupedReviewComments().map((group) => group.root.key)}
           fallback={
             <Show when={props.discussionsState === "available"}>
               <p class="text-text-muted">
@@ -350,12 +363,12 @@ export function PrOverview(props: {
           {(rootKey) => (
             <div data-github-review-thread={rootKey} class="space-y-2">
               <For
-                each={groupGithubReviewComments(reviewComments(), props.operations)
-                  .find((group) => group.root.key === rootKey)
+                each={reviewGroupByRootKey()
+                  .get(rootKey)
                   ?.comments.map((comment) => comment.key)}
               >
                 {(key) => {
-                  const comment = () => reviewComments().find((entry) => entry.key === key)!;
+                  const comment = () => reviewCommentByKey().get(key)!;
                   const source = () =>
                     githubDiscussionLocation(
                       comment(),

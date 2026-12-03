@@ -6,6 +6,7 @@ import { serve, type ServerType } from "@hono/node-server";
 import { fetchRequestHandler } from "@trpc/server/adapters/fetch";
 import { Effect } from "effect";
 import { Hono, type Context } from "hono";
+import { compress } from "hono/compress";
 
 import { isGitHubAssetId } from "@better-review/shared/github-asset";
 
@@ -13,10 +14,10 @@ import { ReviewSessionService } from "./agent-sessions";
 import { createAppUpdateChecker } from "./app-update";
 import { createAppUpdateControl } from "./app-update-control";
 import { createRequireApiAuth, readDevTokenFile, type RequireApiAuth } from "./auth";
-import { runCommand } from "./command";
 import { startCommentFeedRuntime, stopCommentFeedRuntime } from "./comment-feed/runtime";
 import { corsMiddleware, getCorsHeaders, withCors } from "./cors";
 import { GhService } from "./gh/gh";
+import { credential } from "./gh/pr-detail-http";
 import { createGithubOutboxAdapter } from "./github-outbox/github";
 import { startGithubOutboxRuntime, stopGithubOutboxRuntime } from "./github-outbox/runtime";
 import { PrCheckoutService } from "./pr-checkout";
@@ -94,6 +95,16 @@ function createApp(routes: Record<string, unknown>): Hono {
   // Review streaming is mounted as a Hono sub-app rather than through createRoutes, so CORS
   // must run at the parent-app boundary to cover its streaming endpoints too.
   app.use("*", corsMiddleware);
+  const compressMiddleware = compress();
+  app.use("*", async (context, next) => {
+    const pathname = context.req.path;
+    const accept = context.req.header("accept") ?? "";
+    if (pathname.startsWith("/api/review") || accept.includes("text/event-stream")) {
+      await next();
+      return;
+    }
+    return compressMiddleware(context, next);
+  });
   app.use("/api/review/*", async (context, next) => {
     const authError = requireApiAuth(context.req.raw);
     if (authError) return authError;
@@ -186,12 +197,7 @@ const createRoutes = ({ gh, prContext, reviewSessions }: RouteServices) => ({
       const githubUrl = `https://github.com/user-attachments/assets/${assetId}`;
 
       try {
-        // Get GitHub token using gh CLI
-        const tokenResult = await runCommand("gh", ["auth", "token"]);
-        if (tokenResult.exitCode !== 0) {
-          throw new Error(tokenResult.stderr.trim() || "gh auth token failed");
-        }
-        const token = tokenResult.stdout.trim();
+        const token = await credential({});
 
         const response = await fetch(githubUrl, {
           headers: {

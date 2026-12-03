@@ -11,22 +11,26 @@ function getLineNumber(
   file: FileDiffMetadata,
   side: "LEFT" | "RIGHT",
   lineIndex: number,
-): number | null {
-  for (const hunk of file.hunks) {
+  startHunkIndex: number,
+): { lineNumber: number | null; hunkIndex: number } {
+  const hunks = file.hunks;
+  for (let i = startHunkIndex; i < hunks.length; i += 1) {
+    const hunk = hunks[i];
     const start = side === "RIGHT" ? hunk.additionLineIndex : hunk.deletionLineIndex;
     const count = side === "RIGHT" ? hunk.additionCount : hunk.deletionCount;
-    if (lineIndex < start || lineIndex >= start + count) continue;
-
-    const lineStart = side === "RIGHT" ? hunk.additionStart : hunk.deletionStart;
-    return lineStart + lineIndex - start;
+    if (lineIndex < start) return { lineNumber: null, hunkIndex: i };
+    if (lineIndex < start + count) {
+      const lineStart = side === "RIGHT" ? hunk.additionStart : hunk.deletionStart;
+      return { lineNumber: lineStart + lineIndex - start, hunkIndex: i };
+    }
   }
 
-  return null;
+  return { lineNumber: null, hunkIndex: hunks.length };
 }
 
 /** Search parsed patch lines so results remain available when diff rows are virtualized. */
 export function searchDiffFiles(files: FileDiffMetadata[], query: string): DiffSearchMatch[] {
-  const normalizedQuery = query.trim().toLocaleLowerCase();
+  const normalizedQuery = query.trim().toLowerCase();
   if (!normalizedQuery) return [];
 
   const matches: DiffSearchMatch[] = [];
@@ -39,17 +43,26 @@ export function searchDiffFiles(files: FileDiffMetadata[], query: string): DiffS
   ];
 
   for (const file of files) {
-    if (file.name.toLocaleLowerCase().includes(normalizedQuery)) {
+    if (file.name.toLowerCase().includes(normalizedQuery)) {
       matches.push({ fileName: file.name, preview: file.name });
     }
 
     for (const { side, key } of sides) {
-      for (const [lineIndex, line] of file[key].entries()) {
-        if (!line.toLocaleLowerCase().includes(normalizedQuery)) continue;
+      const lines = file[key];
+      let hunkIndex = 0;
+      for (let lineIndex = 0; lineIndex < lines.length; lineIndex += 1) {
+        const line = lines[lineIndex];
+        if (!line.toLowerCase().includes(normalizedQuery)) continue;
 
-        const lineNumber = getLineNumber(file, side, lineIndex);
-        if (lineNumber === null) continue;
-        matches.push({ fileName: file.name, line: lineNumber, side, preview: line.trim() });
+        const resolved = getLineNumber(file, side, lineIndex, hunkIndex);
+        hunkIndex = resolved.hunkIndex;
+        if (resolved.lineNumber === null) continue;
+        matches.push({
+          fileName: file.name,
+          line: resolved.lineNumber,
+          side,
+          preview: line.trim(),
+        });
       }
     }
   }

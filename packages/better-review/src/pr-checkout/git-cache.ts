@@ -23,15 +23,20 @@ export function githubRepoRemoteUrl(owner: string, repo: string, gitProtocol: st
   return `https://github.com/${owner}/${repo}.git`;
 }
 
+const GIT_PROTOCOL_CACHE_TTL_MS = 5 * 60 * 1000;
+let cachedGitProtocol: { value: string; expiresAt: number } | undefined;
+
 async function getConfiguredGitHubRepoRemoteUrl(owner: string, repo: string): Promise<string> {
+  if (cachedGitProtocol && Date.now() < cachedGitProtocol.expiresAt) {
+    return githubRepoRemoteUrl(owner, repo, cachedGitProtocol.value);
+  }
+
   const result = await runCommand("gh", ["config", "get", "git_protocol", "--host", "github.com"], {
     timeoutMs: CHECKOUT_TIMEOUT_MS,
   });
-  if (result.exitCode === 0 && !result.timedOut) {
-    return githubRepoRemoteUrl(owner, repo, result.stdout);
-  }
-
-  return githubRepoRemoteUrl(owner, repo, "https");
+  const protocol = result.exitCode === 0 && !result.timedOut ? result.stdout : "https";
+  cachedGitProtocol = { value: protocol, expiresAt: Date.now() + GIT_PROTOCOL_CACHE_TTL_MS };
+  return githubRepoRemoteUrl(owner, repo, protocol);
 }
 
 export async function withRepoGitQueue<T>(
@@ -318,9 +323,12 @@ export async function ensureOfflineReviewDiff(
 ): Promise<void> {
   const range = reviewDiffRange(input);
 
-  // A blobless partial clone can resolve commits and file names while still lacking
-  // the historical blobs needed by `git diff`. Hydrate those blobs while the host
-  // has network access, then prove the same command works with lazy fetching off.
-  await runGit(repoGitDir, ["diff", "--no-ext-diff", "--stat", range]);
-  await runGit(repoGitDir, ["--no-lazy-fetch", "diff", "--no-ext-diff", "--stat", range]);
+  // Fast-path when blobs are already present locally; otherwise hydrate over network and re-verify.
+  try {
+    await runGit(repoGitDir, ["--no-lazy-fetch", "diff", "--no-ext-diff", "--stat", range]);
+    return;
+  } catch {
+    await runGit(repoGitDir, ["diff", "--no-ext-diff", "--stat", range]);
+    await runGit(repoGitDir, ["--no-lazy-fetch", "diff", "--no-ext-diff", "--stat", range]);
+  }
 }

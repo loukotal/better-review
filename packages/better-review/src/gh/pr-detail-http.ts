@@ -40,22 +40,50 @@ export function bounded<T>(run: (signal: AbortSignal) => Promise<T>, ms: number)
     }),
   ]).finally(() => clearTimeout(timer));
 }
+const GH_TOKEN_CACHE_TTL_MS = 5 * 60 * 1000;
+let cachedCliToken: { token: string; expiresAt: number } | undefined;
+let inFlightCliToken: Promise<string> | undefined;
+
+export function clearCachedGithubCredential(): void {
+  cachedCliToken = undefined;
+}
+
 export async function credential(options: PrDetailHttpOptions): Promise<string> {
   const env = options.env ?? process.env;
-  const token = options.token
-    ? await bounded(() => options.token!(), options.timeoutMs ?? 15000)
-    : env.GH_TOKEN ||
-      env.GITHUB_TOKEN ||
-      (await new Promise<string>((resolve, reject) => {
-        execFile(
-          "gh",
-          ["auth", "token", "--hostname", "github.com"],
-          { env, timeout: options.timeoutMs ?? 15000, killSignal: "SIGKILL", maxBuffer: 65536 },
-          (error, stdout) =>
-            error ? reject(new Error("GitHub credentials unavailable.")) : resolve(stdout.trim()),
-        );
-      }));
+  const useCache = !options.token && !options.env && !env.GH_TOKEN && !env.GITHUB_TOKEN;
+  if (useCache && cachedCliToken && Date.now() < cachedCliToken.expiresAt) {
+    return cachedCliToken.token;
+  }
+
+  const resolveCliToken = () =>
+    new Promise<string>((resolve, reject) => {
+      execFile(
+        "gh",
+        ["auth", "token", "--hostname", "github.com"],
+        { env, timeout: options.timeoutMs ?? 15000, killSignal: "SIGKILL", maxBuffer: 65536 },
+        (error, stdout) =>
+          error ? reject(new Error("GitHub credentials unavailable.")) : resolve(stdout.trim()),
+      );
+    });
+
+  let token: string;
+  if (options.token) {
+    token = await bounded(() => options.token!(), options.timeoutMs ?? 15000);
+  } else if (env.GH_TOKEN || env.GITHUB_TOKEN) {
+    token = (env.GH_TOKEN || env.GITHUB_TOKEN)!;
+  } else if (useCache) {
+    inFlightCliToken ??= resolveCliToken().finally(() => {
+      inFlightCliToken = undefined;
+    });
+    token = await inFlightCliToken;
+  } else {
+    token = await resolveCliToken();
+  }
+
   if (!token || /[\r\n]/.test(token)) throw new Error("GitHub credentials unavailable.");
+  if (useCache) {
+    cachedCliToken = { token, expiresAt: Date.now() + GH_TOKEN_CACHE_TTL_MS };
+  }
   return token;
 }
 export function createPrDetailHttp(options: PrDetailHttpOptions, token: string) {
@@ -73,7 +101,10 @@ export function createPrDetailHttp(options: PrDetailHttpOptions, token: string) 
         },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       });
-      if (!response.ok) throw new PrDetailHttpError(response.status);
+      if (!response.ok) {
+        if (response.status === 401) clearCachedGithubCredential();
+        throw new PrDetailHttpError(response.status);
+      }
       const reader = response.body?.getReader();
       if (!reader) throw new Error("GitHub returned an empty response.");
       const chunks: Uint8Array[] = [];

@@ -81,7 +81,7 @@ export function startGithubQueuePolling() {
         .catch(() => {});
     };
     refresh();
-    const timer = setInterval(refresh, 15_000);
+    const timer = setInterval(refresh, 5 * 60_000);
     const stop = githubWrites.startRecovery(onUpdate);
     return () => {
       active = false;

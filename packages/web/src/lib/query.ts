@@ -60,6 +60,27 @@ export const queryClient = new QueryClient({
   },
 });
 
+const NON_PERSISTED_PR_QUERIES = new Set([
+  "core",
+  "diff",
+  "commitDiff",
+  "readingDiff",
+  "fileContent",
+]);
+const NON_PERSISTED_SESSION_QUERIES = new Set(["diff", "fileContent"]);
+
+function shouldDehydrateQuery(query: { queryKey: readonly unknown[]; state: { status: string } }) {
+  if (query.state.status !== "success") return false;
+  const [scope, kind] = query.queryKey;
+  if (scope === "pr" && typeof kind === "string" && NON_PERSISTED_PR_QUERIES.has(kind)) {
+    return false;
+  }
+  if (scope === "session" && typeof kind === "string" && NON_PERSISTED_SESSION_QUERIES.has(kind)) {
+    return false;
+  }
+  return true;
+}
+
 // Set up persistence to IndexedDB
 export function restoreCache(): void {
   persistQueryClient({
@@ -74,6 +95,9 @@ export function restoreCache(): void {
       removeClient: async () => {
         await del(CACHE_KEY, queryStore);
       },
+    },
+    dehydrateOptions: {
+      shouldDehydrateQuery,
     },
     maxAge: 24 * 60 * 60 * 1000, // 24 hours
   });

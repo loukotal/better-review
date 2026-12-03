@@ -38,6 +38,8 @@ export function getLineChanges(diff: string): { added: number; removed: number }
   return { added, removed };
 }
 
+const HUNK_HEADER_RE = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
+
 // Parse a diff string to extract hunk info and line counts
 export function parseDiffMeta(diff: string): Omit<FileDiffMeta, "diff"> {
   const hunks: HunkInfo[] = [];
@@ -45,15 +47,16 @@ export function parseDiffMeta(diff: string): Omit<FileDiffMeta, "diff"> {
   let totalRemoved = 0;
 
   for (const line of diff.split("\n")) {
-    // Parse hunk header: @@ -oldStart,oldCount +newStart,newCount @@
-    const hunkMatch = line.match(/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/);
-    if (hunkMatch) {
-      hunks.push({
-        oldStart: parseInt(hunkMatch[1], 10),
-        oldCount: hunkMatch[2] ? parseInt(hunkMatch[2], 10) : 1,
-        newStart: parseInt(hunkMatch[3], 10),
-        newCount: hunkMatch[4] ? parseInt(hunkMatch[4], 10) : 1,
-      });
+    if (line.startsWith("@@ ")) {
+      const hunkMatch = line.match(HUNK_HEADER_RE);
+      if (hunkMatch) {
+        hunks.push({
+          oldStart: parseInt(hunkMatch[1], 10),
+          oldCount: hunkMatch[2] ? parseInt(hunkMatch[2], 10) : 1,
+          newStart: parseInt(hunkMatch[3], 10),
+          newCount: hunkMatch[4] ? parseInt(hunkMatch[4], 10) : 1,
+        });
+      }
     } else if (line.startsWith("+") && !line.startsWith("+++")) {
       totalAdded++;
     } else if (line.startsWith("-") && !line.startsWith("---")) {
@@ -94,12 +97,18 @@ export function parseFullDiff(fullDiff: string): Map<string, FileDiffMeta> {
   const lines = fullDiff.split("\n");
   let currentFile: string | null = null;
   let currentDiff: string[] = [];
+  let currentHunks: HunkInfo[] = [];
+  let totalAdded = 0;
+  let totalRemoved = 0;
 
   const saveCurrentFile = () => {
     if (currentFile && currentDiff.length > 0) {
-      const diff = currentDiff.join("\n");
-      const meta = parseDiffMeta(diff);
-      fileDiffs.set(currentFile, { diff, ...meta });
+      fileDiffs.set(currentFile, {
+        diff: currentDiff.join("\n"),
+        hunks: currentHunks,
+        totalAdded,
+        totalRemoved,
+      });
     }
   };
 
@@ -114,9 +123,27 @@ export function parseFullDiff(fullDiff: string): Map<string, FileDiffMeta> {
       if (match) {
         currentFile = match[2]; // Use the "b" path (new file name)
         currentDiff = [line];
+        currentHunks = [];
+        totalAdded = 0;
+        totalRemoved = 0;
       }
     } else if (currentFile) {
       currentDiff.push(line);
+      if (line.startsWith("@@ ")) {
+        const hunkMatch = line.match(HUNK_HEADER_RE);
+        if (hunkMatch) {
+          currentHunks.push({
+            oldStart: parseInt(hunkMatch[1], 10),
+            oldCount: hunkMatch[2] ? parseInt(hunkMatch[2], 10) : 1,
+            newStart: parseInt(hunkMatch[3], 10),
+            newCount: hunkMatch[4] ? parseInt(hunkMatch[4], 10) : 1,
+          });
+        }
+      } else if (line.startsWith("+") && !line.startsWith("+++")) {
+        totalAdded++;
+      } else if (line.startsWith("-") && !line.startsWith("---")) {
+        totalRemoved++;
+      }
     }
   }
 
