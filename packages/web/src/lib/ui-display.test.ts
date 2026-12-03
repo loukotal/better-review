@@ -40,7 +40,15 @@ test("unavailable browser storage cannot break display settings", () => {
 });
 
 test("diff code rows scale with zoom and tighten in compact mode", () => {
-  assert.deepEqual(diffCodeMetrics(DEFAULT_UI_DISPLAY_SETTINGS), { lineHeight: 18 });
-  assert.deepEqual(diffCodeMetrics({ density: "comfortable", zoom: 100 }), { lineHeight: 20 });
-  assert.deepEqual(diffCodeMetrics({ density: "comfortable", zoom: 80 }), { lineHeight: 16 });
+  assert.equal(diffCodeMetrics(DEFAULT_UI_DISPLAY_SETTINGS).lineHeight, 18);
+  assert.equal(diffCodeMetrics({ density: "comfortable", zoom: 100 }).lineHeight, 20);
+  assert.equal(diffCodeMetrics({ density: "comfortable", zoom: 80 }).lineHeight, 16);
+  // The hunk expander is one code line plus 4px of padding, with no gaps around it.
+  assert.deepEqual(diffCodeMetrics(DEFAULT_UI_DISPLAY_SETTINGS), {
+    lineHeight: 18,
+    hunkSeparatorHeight: 22,
+    spacing: 0,
+    paddingTop: 8,
+    paddingBottom: 8,
+  });
 });

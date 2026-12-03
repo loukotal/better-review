@@ -15,7 +15,7 @@ overrides:
   yaml: 2.8.3
 
 patchedDependencies:
-  '@pierre/diffs@1.2.0': 4adde34d7e8f5b68c21540219c190701a9dce47478a976ab0a7466ec81e6202c
+  '@pierre/diffs@1.2.0': 38889bdd2d6517776a21bfa64a783c1729330e0c422ad8b92ccb8be462cb8f1c
 
 importers:
 
@@ -72,7 +72,7 @@ importers:
         version: 2.1.4(hono@4.13.13)
       '@pierre/diffs':
         specifier: 1.2.0
-        version: 1.2.0(patch_hash=4adde34d7e8f5b68c21540219c190701a9dce47478a976ab0a7466ec81e6202c)(react-dom@19.2.6(react@19.3.0))(react@19.3.0)
+        version: 1.2.0(patch_hash=38889bdd2d6517776a21bfa64a783c1729330e0c422ad8b92ccb8be462cb8f1c)(react-dom@19.2.6(react@19.3.0))(react@19.3.0)
       '@trpc/server':
         specifier: 11.19.0
         version: 11.19.0(typescript@7.0.2)
@@ -108,7 +108,7 @@ importers:
         version: link:../shared
       '@pierre/diffs':
         specifier: 1.2.0
-        version: 1.2.0(patch_hash=4adde34d7e8f5b68c21540219c190701a9dce47478a976ab0a7466ec81e6202c)(react-dom@19.2.6(react@19.3.0))(react@19.3.0)
+        version: 1.2.0(patch_hash=38889bdd2d6517776a21bfa64a783c1729330e0c422ad8b92ccb8be462cb8f1c)(react-dom@19.2.6(react@19.3.0))(react@19.3.0)
       '@solidjs/router':
         specifier: 1.0.0
         version: 1.0.0(solid-js@1.9.17)
@@ -2891,7 +2891,7 @@ snapshots:
   '@oxlint/binding-win32-x64-msvc@1.87.0':
     optional: true
 
-  '@pierre/diffs@1.2.0(patch_hash=4adde34d7e8f5b68c21540219c190701a9dce47478a976ab0a7466ec81e6202c)(react-dom@19.2.6(react@19.3.0))(react@19.3.0)':
+  '@pierre/diffs@1.2.0(patch_hash=38889bdd2d6517776a21bfa64a783c1729330e0c422ad8b92ccb8be462cb8f1c)(react-dom@19.2.6(react@19.3.0))(react@19.3.0)':
     dependencies:
       '@pierre/theme': 1.0.3
       '@shikijs/transformers': 3.23.0

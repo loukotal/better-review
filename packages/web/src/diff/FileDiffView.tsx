@@ -1057,7 +1057,7 @@ export function FileDiffView(props: FileDiffViewProps) {
       : new FocusableVirtualizedFileDiff(
           options,
           props.virtualizer,
-          { lineHeight: diffCodeMetrics(uiDisplay()).lineHeight },
+          diffCodeMetrics(uiDisplay()),
           props.workerPool,
         );
     for (const [index, region] of expandedHunks) {

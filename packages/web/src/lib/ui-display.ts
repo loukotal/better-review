@@ -40,10 +40,22 @@ export function saveUiDisplaySettings(settings: UiDisplaySettings, storage?: Dis
   }
 }
 
-/** Virtualizer estimate; must match --diffs-line-height in index.css. */
+/**
+ * Virtualizer estimates. They must match what the diff really renders, or the
+ * file changes height as chunks scroll in and the scroll position jumps.
+ * - lineHeight matches --diffs-line-height in index.css.
+ * - Our hunk expander (.hunk-sep) is one code line plus 2px padding each side,
+ *   and sits flush against the rows around it, so there is no gap (spacing 0).
+ * - The 8px above the first row and below the last is the library's own padding.
+ */
 export function diffCodeMetrics(settings: UiDisplaySettings) {
+  const lineHeight = Math.round((settings.density === "compact" ? 18 : 20) * (settings.zoom / 100));
   return {
-    lineHeight: Math.round((settings.density === "compact" ? 18 : 20) * (settings.zoom / 100)),
+    lineHeight,
+    hunkSeparatorHeight: lineHeight + 4,
+    spacing: 0,
+    paddingTop: 8,
+    paddingBottom: 8,
   };
 }
 

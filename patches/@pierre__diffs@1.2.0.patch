@@ -1,5 +1,48 @@
+diff --git a/dist/components/VirtualizedFileDiff.js b/dist/components/VirtualizedFileDiff.js
+index 925149768e87e5d039897e5bcf1bb739e95395e0..d84a0fc6d29bccb97854b8c041f2b998cddde0bc 100644
+--- a/dist/components/VirtualizedFileDiff.js
++++ b/dist/components/VirtualizedFileDiff.js
+@@ -527,6 +527,7 @@ var VirtualizedFileDiff = class extends FileDiff {
+ 		let absoluteLineTop = fileTop + (checkpoint?.top ?? headerRegion);
+ 		let currentLine = checkpoint?.renderedLineIndex ?? 0;
+ 		let firstVisibleHunk;
++		let lastVisibleHunk;
+ 		let centerHunk;
+ 		let overflowCounter;
+ 		iterateOverDiff({
+@@ -551,7 +552,10 @@ var VirtualizedFileDiff = class extends FileDiff {
+ 					}
+ 				}
+ 				const lineHeight$1 = this.getLineHeight(diffStyle === "split" ? splitLineIndex : unifiedLineIndex, hasMetadata);
+-				if (absoluteLineTop > top - lineHeight$1 && absoluteLineTop < bottom) firstVisibleHunk ??= currentHunk;
++				if (absoluteLineTop > top - lineHeight$1 && absoluteLineTop < bottom) {
++					firstVisibleHunk ??= currentHunk;
++					lastVisibleHunk = currentHunk;
++				}
+ 				if (centerHunk == null && absoluteLineTop + lineHeight$1 > viewportCenter) centerHunk = currentHunk;
+ 				if (overflowCounter == null && absoluteLineTop >= bottom && isAtHunkBoundary) overflowCounter = overflowHunks;
+ 				currentLine++;
+@@ -569,9 +573,16 @@ var VirtualizedFileDiff = class extends FileDiff {
+ 		centerHunk ??= firstVisibleHunk;
+ 		const idealStartHunk = Math.round(centerHunk - totalHunks / 2);
+ 		const maxStartHunk = Math.max(0, Math.ceil(lineCount / hunkLineCount) - totalHunks);
+-		const startHunk = Math.max(0, Math.min(idealStartHunk, maxStartHunk));
++		let startHunk = Math.max(0, Math.min(idealStartHunk, maxStartHunk));
++		let clampedTotalLines = idealStartHunk < 0 ? totalLines + idealStartHunk * hunkLineCount : totalLines;
++		// The window is clamped at the scroll end, which pulls its center above the
++		// viewport. Centering on it can then stop short of rows inside the window,
++		// leaving the end of the file blank. Slide the range down to cover them.
++		if (lastVisibleHunk != null && lastVisibleHunk >= startHunk + clampedTotalLines / hunkLineCount) {
++			startHunk = Math.max(0, Math.min(firstVisibleHunk, lastVisibleHunk - totalHunks + 1));
++			clampedTotalLines = totalLines;
++		}
+ 		const startingLine = startHunk * hunkLineCount;
+-		const clampedTotalLines = idealStartHunk < 0 ? totalLines + idealStartHunk * hunkLineCount : totalLines;
+ 		const bufferBefore = hunkOffsets[startHunk] ?? 0;
+ 		const finalHunkIndex = startHunk + clampedTotalLines / hunkLineCount;
+ 		return {
 diff --git a/dist/components/Virtualizer.d.ts b/dist/components/Virtualizer.d.ts
-index b40c9d622383b1d79bb1abf8472095b597d2afed..e939a2f2132d3e902b06cfad099ad34bead8f9ed 100644
+index b40c9d622383b1d79bb1abf8472095b597d2afed..318881797200c14bd91c77622eca451bf755b41a 100644
 --- a/dist/components/Virtualizer.d.ts
 +++ b/dist/components/Virtualizer.d.ts
 @@ -40,6 +40,8 @@ declare class Virtualizer {
@@ -12,7 +55,7 @@ index b40c9d622383b1d79bb1abf8472095b597d2afed..e939a2f2132d3e902b06cfad099ad34b
    isInstanceVisible(elementTop: number, elementHeight: number): boolean;
    private handleContainerResize;
 diff --git a/dist/components/Virtualizer.js b/dist/components/Virtualizer.js
-index e6f786766fea2f16423d8a27e342ba17493a6187..b8869030f75c354bc44b820afcc721f8f52bda5a 100644
+index e6f786766fea2f16423d8a27e342ba17493a6187..42a27ef823c67ce14dfd81da9820e66f56715e74 100644
 --- a/dist/components/Virtualizer.js
 +++ b/dist/components/Virtualizer.js
 @@ -82,6 +82,10 @@ var Virtualizer = class Virtualizer {
@@ -26,7 +69,7 @@ index e6f786766fea2f16423d8a27e342ba17493a6187..b8869030f75c354bc44b820afcc721f8
  	getWindowSpecs() {
  		if (this.windowSpecs.top === 0 && this.windowSpecs.bottom === 0) this.windowSpecs = createWindowFromScrollPosition({
  			scrollTop: this.getScrollTop(),
-@@ -218,7 +222,9 @@ var Virtualizer = class Virtualizer {
+@@ -218,14 +222,16 @@ var Virtualizer = class Virtualizer {
  		if (Virtualizer.__STOP) return;
  		const wrapperDirty = this.heightDirty || this.scrollHeightDirty;
  		if (!this.scrollDirty && !this.scrollHeightDirty && !this.heightDirty && this.renderedObservers === this.observers.size && !this.visibleInstancesDirty && this.instancesChanged.size === 0) return;
@@ -37,7 +80,6 @@ index e6f786766fea2f16423d8a27e342ba17493a6187..b8869030f75c354bc44b820afcc721f8
  			const windowSpecs = createWindowFromScrollPosition({
  				scrollTop: this.getScrollTop(),
  				height: this.getHeight(),
-@@ -225,7 +231,7 @@ var Virtualizer = class Virtualizer {
  				scrollHeight: this.getScrollHeight(),
  				overscrollSize: this.config.overscrollSize
  			});
