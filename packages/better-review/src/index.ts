@@ -297,16 +297,32 @@ const main = Effect.gen(function* () {
 
   yield* Effect.tryPromise(() => startReviewRuntime());
   yield* Effect.addFinalizer(() => Effect.promise(stopReviewRuntime));
-  // A locked, unsupported or damaged outbox must disable writes, not all read APIs.
-  // Keep its records untouched; outbox RPCs return SERVICE_UNAVAILABLE until repaired.
-  yield* Effect.tryPromise(() => startGithubOutboxRuntime(createGithubOutboxAdapter())).pipe(
-    Effect.catch(() =>
-      Effect.logError(
-        "[github-outbox] Startup failed; GitHub writes are unavailable. Read APIs remain available. Check the outbox database schema/ownership before restarting.",
-      ),
-    ),
-  );
   yield* Effect.addFinalizer(() => Effect.promise(stopGithubOutboxRuntime));
+  const startOutbox = Effect.tryPromise(() =>
+    startGithubOutboxRuntime(createGithubOutboxAdapter()),
+  ).pipe(
+    Effect.as(false),
+    Effect.catch((error) => {
+      const cause = error.cause;
+      if (cause && typeof cause === "object" && "code" in cause && cause.code === "ELOCKED")
+        return Effect.succeed(true);
+      return Effect.logError(
+        "[github-outbox] Startup failed; GitHub writes are unavailable. Check the outbox database before restarting.",
+        cause,
+      ).pipe(Effect.as(false));
+    }),
+    Effect.uninterruptible,
+  );
+  if (yield* startOutbox) {
+    yield* Effect.logWarning(
+      "[github-outbox] Database ownership lock held; retrying in background.",
+    );
+    yield* Effect.gen(function* () {
+      do {
+        yield* Effect.sleep(2_000);
+      } while (yield* startOutbox);
+    }).pipe(Effect.forkScoped);
+  }
   yield* Effect.tryPromise(() => startCommentFeedRuntime()).pipe(
     Effect.catch(() =>
       Effect.logError("[comment-feed] Startup failed; comment feed is unavailable."),
