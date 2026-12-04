@@ -290,7 +290,10 @@ export async function createBrowserGithubActions() {
   return {
     async invoke(request) {
       const { kind, input } = request;
-      if (kind === "enqueue") return box.enqueue(input);
+      if (kind === "enqueue")
+        return input && typeof input === "object" && "command" in input
+          ? box.enqueue(input.command, input.cycle)
+          : box.enqueue(input);
       if (kind === "snapshot") return box.snapshot(fixture.scope);
       if (kind === "pending") return box.listPending();
       if (kind === "heartbeat") return box.heartbeat(input);

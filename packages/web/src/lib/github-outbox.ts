@@ -100,7 +100,7 @@ export function createGithubOutbox(options: {
   lock?: <T>(key: string, work: () => Promise<T>) => Promise<T>;
 }) {
   const journal = options.journal ?? createIndexedDbGithubJournal();
-  const now = options.now ?? Date.now;
+  const now = options.now ?? (() => Date.now());
   if (
     options.requestTimeoutMs !== undefined &&
     (!Number.isSafeInteger(options.requestTimeoutMs) ||

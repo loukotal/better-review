@@ -71,7 +71,7 @@ export async function testGithubOutboxInBrowser() {
   let client = createGithubOutbox({ journal, transport });
   try {
     await journal.saveDraft({ key: "editor-1", scope, body: "durable draft" });
-    await client.submit({
+    const submitted = await client.submit({
       scope,
       actor,
       action: command.action,
@@ -94,7 +94,7 @@ export async function testGithubOutboxInBrowser() {
     await client.recover(scope);
     check((await journal.entries(scope))[0].backendOwned, "backend ownership survives reload");
     check(
-      seen.every((value) => value === JSON.stringify(command)),
+      seen.length >= 2 && seen.every((value) => value === JSON.stringify(submitted.command)),
       "same admission ID and payload replayed after reload",
     );
     const repeated = await client.submit({
@@ -107,14 +107,17 @@ export async function testGithubOutboxInBrowser() {
       repeated.operationId === command.operationId,
       "submitted draft does not create a duplicate editor operation",
     );
-    await Promise.all([journal.admit(command), second.admit(command)]);
+    await Promise.all([journal.admit(submitted.command), second.admit(submitted.command)]);
     check(
       (await second.entries(scope)).length === 1,
       "two tab journals deduplicate repeated admission",
     );
     let conflict = false;
     try {
-      await second.admit({ ...command, action: { kind: "issue-comment", body: "different" } });
+      await second.admit({
+        ...submitted.command,
+        action: { kind: "issue-comment", body: "different" },
+      });
     } catch {
       conflict = true;
     }
