@@ -252,6 +252,79 @@ export function remoteCommentDetails(view: GithubCommentView) {
           : undefined,
   };
 }
+const operationsIndexCache = new WeakMap<
+  BrowserGithubOperation[],
+  Map<string, BrowserGithubOperation>
+>();
+
+function getOperationsIndex(operations: BrowserGithubOperation[]) {
+  let index = operationsIndexCache.get(operations);
+  if (!index) {
+    index = new Map();
+    for (const item of operations) {
+      if (!index.has(item.command.operationId)) index.set(item.command.operationId, item);
+    }
+    operationsIndexCache.set(operations, index);
+  }
+  return index;
+}
+
+interface CommentsIndex {
+  byLocalOpId: Map<string, GithubCommentView>;
+  byRemoteKey: Map<string, GithubCommentView>;
+}
+
+const commentsIndexCache = new WeakMap<GithubCommentView[], CommentsIndex>();
+
+function getCommentsIndex(comments: GithubCommentView[]): CommentsIndex {
+  let index = commentsIndexCache.get(comments);
+  if (!index) {
+    const byLocalOpId = new Map<string, GithubCommentView>();
+    const byRemoteKey = new Map<string, GithubCommentView>();
+    for (const comment of comments) {
+      if (comment.localRef?.operationId && !byLocalOpId.has(comment.localRef.operationId)) {
+        byLocalOpId.set(comment.localRef.operationId, comment);
+      }
+      if (comment.ref.source === "local") {
+        if (!byLocalOpId.has(comment.ref.operationId)) {
+          byLocalOpId.set(comment.ref.operationId, comment);
+        }
+      } else {
+        const key = `${comment.ref.kind}:${comment.ref.id}`;
+        if (!byRemoteKey.has(key)) byRemoteKey.set(key, comment);
+      }
+    }
+    index = { byLocalOpId, byRemoteKey };
+    commentsIndexCache.set(comments, index);
+  }
+  return index;
+}
+
+interface ThreadsIndex {
+  byRemoteNodeId: Map<string, GithubThreadView>;
+  byLocalOpId: Map<string, GithubThreadView>;
+}
+
+const threadsIndexCache = new WeakMap<GithubThreadView[], ThreadsIndex>();
+
+function getThreadsIndex(threads: GithubThreadView[]): ThreadsIndex {
+  let index = threadsIndexCache.get(threads);
+  if (!index) {
+    const byRemoteNodeId = new Map<string, GithubThreadView>();
+    const byLocalOpId = new Map<string, GithubThreadView>();
+    for (const thread of threads) {
+      if (thread.ref.source === "remote") {
+        if (!byRemoteNodeId.has(thread.ref.nodeId)) byRemoteNodeId.set(thread.ref.nodeId, thread);
+      } else if (!byLocalOpId.has(thread.ref.operationId)) {
+        byLocalOpId.set(thread.ref.operationId, thread);
+      }
+    }
+    index = { byRemoteNodeId, byLocalOpId };
+    threadsIndexCache.set(threads, index);
+  }
+  return index;
+}
+
 export function githubCommentLocation(
   view: GithubCommentView,
   operations: BrowserGithubOperation[],
@@ -260,12 +333,10 @@ export function githubCommentLocation(
 ): { path: string; line: number; side: "LEFT" | "RIGHT"; expectedHeadSha?: string } | undefined {
   if (seen.has(view.key)) return;
   seen.add(view.key);
-  const creation = operations.find(
-    (item) =>
-      item.command.operationId ===
-      (view.localRef?.operationId ??
-        (view.ref.source === "local" ? view.ref.operationId : undefined)),
-  );
+  const opId =
+    view.localRef?.operationId ?? (view.ref.source === "local" ? view.ref.operationId : undefined);
+  const opsIndex = getOperationsIndex(operations);
+  const creation = opId ? opsIndex.get(opId) : undefined;
   const expectedHeadSha =
     creation?.command.action.kind === "inline-comment"
       ? creation.command.action.expectedHeadSha
@@ -288,17 +359,14 @@ export function githubCommentLocation(
     };
   if (creation?.command.action.kind === "reply") {
     const target = creation.command.action.target;
-    const parentView = comments.find((comment) =>
+    const commentsIndex = getCommentsIndex(comments);
+    const parentView =
       target.source === "local"
-        ? comment.localRef?.operationId === target.operationId ||
-          (comment.ref.source === "local" && comment.ref.operationId === target.operationId)
-        : comment.ref.source === "remote" &&
-          comment.ref.kind === target.kind &&
-          comment.ref.id === target.id,
-    );
+        ? commentsIndex.byLocalOpId.get(target.operationId)
+        : commentsIndex.byRemoteKey.get(`${target.kind}:${target.id}`);
     if (parentView) return githubCommentLocation(parentView, operations, comments, seen);
     if (target.source === "local") {
-      const parent = operations.find((item) => item.command.operationId === target.operationId);
+      const parent = opsIndex.get(target.operationId);
       if (parent?.command.action.kind === "inline-comment")
         return {
           ...parent.command.action.anchor,
@@ -342,26 +410,25 @@ export function githubThreadForComment(
   if (comment.ref.kind !== "review-comment") return;
   comment = githubReviewThreadRoot(comment, comments, operations);
   const details = remoteCommentDetails(comment);
-  const thread = threads.find((item) =>
-    item.ref.source === "remote"
-      ? item.ref.nodeId === details.threadId
-      : item.ref.operationId === comment.localRef?.operationId,
-  );
+  const threadsIndex = getThreadsIndex(threads);
+  const thread =
+    (details.threadId ? threadsIndex.byRemoteNodeId.get(details.threadId) : undefined) ??
+    (comment.localRef?.operationId
+      ? threadsIndex.byLocalOpId.get(comment.localRef.operationId)
+      : undefined);
   if (thread) return thread;
   const id = comment.localRef?.operationId;
-  if (
-    id &&
-    operations.some(
-      (item) => item.command.operationId === id && item.command.action.kind === "inline-comment",
-    )
-  )
-    return {
-      key: `local:thread:${id}`,
-      ref: { source: "local", kind: "thread", operationId: id },
-      resolved: false,
-      pending: false,
-      operationIds: [id],
-    };
+  if (id) {
+    const op = getOperationsIndex(operations).get(id);
+    if (op?.command.action.kind === "inline-comment")
+      return {
+        key: `local:thread:${id}`,
+        ref: { source: "local", kind: "thread", operationId: id },
+        resolved: false,
+        pending: false,
+        operationIds: [id],
+      };
+  }
 }
 
 /** Keep local reply ancestry for presentation; the HTTP adapter alone normalizes
@@ -374,26 +441,73 @@ export function githubReviewThreadRoot(
 ): GithubCommentView {
   if (seen.has(comment.key)) return comment;
   seen.add(comment.key);
-  const creation = operations.find(
-    (item) =>
-      item.command.operationId ===
-      (comment.localRef?.operationId ??
-        (comment.ref.source === "local" ? comment.ref.operationId : undefined)),
-  );
+  const opId =
+    comment.localRef?.operationId ??
+    (comment.ref.source === "local" ? comment.ref.operationId : undefined);
+  const creation = opId ? getOperationsIndex(operations).get(opId) : undefined;
   const action = creation?.command.action;
   const target = action?.kind === "reply" ? action.target : undefined;
   const details = remoteCommentDetails(comment);
-  const parent = comments.find(
-    (candidate) =>
-      candidate.key !== comment.key &&
-      (target?.source === "local"
-        ? candidate.localRef?.operationId === target.operationId ||
-          (candidate.ref.source === "local" && candidate.ref.operationId === target.operationId)
-        : candidate.ref.source === "remote" &&
-          candidate.ref.kind === "review-comment" &&
-          candidate.ref.id === (target?.source === "remote" ? target.id : details.inReplyToId)),
-  );
+  const commentsIndex = getCommentsIndex(comments);
+  let parent: GithubCommentView | undefined;
+  if (target?.source === "local") {
+    parent = commentsIndex.byLocalOpId.get(target.operationId);
+  } else {
+    const remoteId = target?.source === "remote" ? target.id : details.inReplyToId;
+    if (remoteId !== undefined) {
+      parent = commentsIndex.byRemoteKey.get(`review-comment:${remoteId}`);
+    }
+  }
+  if (parent?.key === comment.key) parent = undefined;
   return parent ? githubReviewThreadRoot(parent, comments, operations, seen) : comment;
+}
+
+export function groupGithubDiffViewsByFile(
+  comments: GithubCommentView[] | undefined,
+  threads: GithubThreadView[] | undefined,
+  operations: BrowserGithubOperation[] | undefined,
+): {
+  commentsByFile: Map<string, GithubCommentView[]>;
+  threadsByFile: Map<string, GithubThreadView[]>;
+} {
+  const commentsByFile = new Map<string, GithubCommentView[]>();
+  const threadsByFile = new Map<string, GithubThreadView[]>();
+  if (!comments || comments.length === 0) return { commentsByFile, threadsByFile };
+
+  const ops = operations ?? [];
+  const threadList = threads ?? [];
+  const knownThreads = new Set(threadList);
+  const threadSetsByFile = new Map<string, Set<GithubThreadView>>();
+
+  for (const comment of comments) {
+    if (comment.ref.kind !== "review-comment") continue;
+    const location = githubCommentLocation(comment, ops, comments);
+    if (!location) continue;
+    let fileComments = commentsByFile.get(location.path);
+    if (!fileComments) {
+      fileComments = [];
+      commentsByFile.set(location.path, fileComments);
+    }
+    fileComments.push(comment);
+
+    if (knownThreads.size > 0) {
+      const thread = githubThreadForComment(comment, threadList, ops, comments);
+      if (thread && knownThreads.has(thread)) {
+        let fileThreads = threadSetsByFile.get(location.path);
+        if (!fileThreads) {
+          fileThreads = new Set();
+          threadSetsByFile.set(location.path, fileThreads);
+        }
+        fileThreads.add(thread);
+      }
+    }
+  }
+
+  for (const [path, threadSet] of threadSetsByFile) {
+    threadsByFile.set(path, [...threadSet]);
+  }
+
+  return { commentsByFile, threadsByFile };
 }
 
 export type GithubDiscussionLocation = NonNullable<ReturnType<typeof githubCommentLocation>> & {

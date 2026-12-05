@@ -9,7 +9,6 @@ export const prsRouter = router({
   list: publicProcedure.query(() =>
     runEffect(
       Effect.gen(function* () {
-        yield* Effect.log("[prs.list] START");
         const startTime = Date.now();
 
         const prListCache = yield* PrListCacheService;
@@ -42,7 +41,6 @@ export const prsRouter = router({
   refresh: publicProcedure.mutation(() =>
     runEffect(
       Effect.gen(function* () {
-        yield* Effect.log("[prs.refresh] START");
         const startTime = Date.now();
 
         const prListCache = yield* PrListCacheService;

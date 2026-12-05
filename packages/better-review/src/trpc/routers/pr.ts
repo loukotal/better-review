@@ -180,11 +180,10 @@ export const prRouter = router({
     runEffect(
       Effect.gen(function* () {
         const gh = yield* GhService;
-        const [comments, currentUser, threads] = yield* Effect.all([
-          gh.listComments(input.url),
-          gh.getCurrentUser(),
-          gh.getReviewThreads(input.url),
-        ]);
+        const [comments, currentUser, threads] = yield* Effect.all(
+          [gh.listComments(input.url), gh.getCurrentUser(), gh.getReviewThreads(input.url)],
+          { concurrency: "unbounded" },
+        );
 
         // Build maps from comment node_id -> isResolved and threadId
         const resolvedByNodeId = new Map<string, boolean>();
@@ -215,10 +214,10 @@ export const prRouter = router({
     runEffect(
       Effect.gen(function* () {
         const gh = yield* GhService;
-        const [comments, currentUser] = yield* Effect.all([
-          gh.listIssueComments(input.url),
-          gh.getCurrentUser(),
-        ]);
+        const [comments, currentUser] = yield* Effect.all(
+          [gh.listIssueComments(input.url), gh.getCurrentUser()],
+          { concurrency: "unbounded" },
+        );
         return {
           comments: comments.map((c) => ({
             ...c,

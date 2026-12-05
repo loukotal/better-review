@@ -87,6 +87,49 @@ export function conversationSnapshotState(snapshot: ReviewSnapshot) {
   return { messages: live ? messages.slice(0, -1) : messages, live, running: snapshot.running };
 }
 
+function toolCallsEqual(a: ToolCall[], b: ToolCall[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    const left = a[i];
+    const right = b[i];
+    if (
+      left.id !== right.id ||
+      left.status !== right.status ||
+      left.output !== right.output ||
+      left.error !== right.error
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function messagesEqual(a: StreamingMessage, b: StreamingMessage): boolean {
+  return (
+    a.id === b.id &&
+    a.role === b.role &&
+    a.content === b.content &&
+    a.reasoning === b.reasoning &&
+    a.timestamp === b.timestamp &&
+    a.revision === b.revision &&
+    toolCallsEqual(a.toolCalls, b.toolCalls)
+  );
+}
+
+function reconcileMessages(
+  previous: StreamingMessage[],
+  next: StreamingMessage[],
+): StreamingMessage[] {
+  let changed = previous.length !== next.length;
+  const result = next.map((item, index) => {
+    const prev = previous[index];
+    if (prev && messagesEqual(prev, item)) return prev;
+    changed = true;
+    return item;
+  });
+  return changed ? result : previous;
+}
+
 function settlementMessage(settlement: ReviewSettlement): string | null {
   if (settlement.outcome === "completed") return null;
   if (settlement.outcome === "aborted")
@@ -171,7 +214,7 @@ export function useStreamingChat(
     const projected = conversationSnapshotState(snapshot);
     batch(() => {
       setSnapshot(snapshot);
-      setMessages(projected.messages);
+      setMessages((previous) => reconcileMessages(previous, projected.messages));
       setStreamingContent(projected.live?.content ?? "");
       setStreamingReasoning(projected.live?.reasoning ?? "");
       setStreamingRevision(projected.live?.revision);

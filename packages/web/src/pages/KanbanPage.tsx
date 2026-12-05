@@ -80,6 +80,7 @@ const KanbanPage: Component = () => {
     queryKey: queryKeys.projects.rateLimit,
     queryFn: ({ signal }) => api.fetchProjectsGraphqlRateLimit(signal),
     refetchInterval: pendingMoves().length > 0 ? 5000 : 15000,
+    refetchIntervalInBackground: false,
   }));
 
   createEffect(() => {

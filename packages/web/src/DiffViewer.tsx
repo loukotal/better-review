@@ -17,6 +17,7 @@ import type { DiffSettings, PRComment } from "./diff/types";
 import type { SelectedSource } from "./lib/ask-ai-selection";
 import { searchDiffFiles } from "./lib/diff-search";
 import type { FindingCommentRequest } from "./lib/finding-comment";
+import { groupGithubDiffViewsByFile } from "./lib/github-comment-views";
 import type { BrowserGithubOperation } from "./lib/github-outbox";
 import type { GithubCommentView, GithubThreadView } from "./lib/github-outbox-projection";
 import type { SelectionBubbleAnchor } from "./lib/selection-bubble";
@@ -96,6 +97,27 @@ interface Props {
   readOnly?: boolean;
 }
 
+let sharedWorkerPool: WorkerPoolManager | undefined;
+
+function getSharedWorkerPool(options: {
+  theme: DiffSettings["theme"];
+  lineDiffType: DiffSettings["lineDiffType"];
+}): WorkerPoolManager {
+  if (!sharedWorkerPool) {
+    sharedWorkerPool = new WorkerPoolManager(
+      {
+        workerFactory: () =>
+          new Worker(new URL("./diff/highlight-worker.ts", import.meta.url), { type: "module" }),
+        poolSize: Math.min(4, Math.max(1, (navigator.hardwareConcurrency ?? 2) - 1)),
+      },
+      options,
+    );
+  } else {
+    void sharedWorkerPool.setRenderOptions(options);
+  }
+  return sharedWorkerPool;
+}
+
 export function DiffViewer(props: Props) {
   const [phone, setPhone] = createSignal(window.matchMedia("(max-width: 639px)").matches);
   onMount(() => {
@@ -115,24 +137,36 @@ export function DiffViewer(props: Props) {
   let toolbarRef: HTMLDivElement | undefined;
   let disposed = false;
   const virtualizer = new Virtualizer();
-  // Share highlighting workers across files; render plain lines while they work.
-  const workerPool = new WorkerPoolManager(
-    {
-      workerFactory: () =>
-        new Worker(new URL("./diff/highlight-worker.ts", import.meta.url), { type: "module" }),
-      poolSize: Math.min(4, Math.max(1, (navigator.hardwareConcurrency ?? 2) - 1)),
-    },
-    { theme: props.settings.theme, lineDiffType: props.settings.lineDiffType },
-  );
-  createEffect(() => {
-    void workerPool.setRenderOptions({
-      theme: props.settings.theme,
-      lineDiffType: props.settings.lineDiffType,
-    });
+  const workerPool = getSharedWorkerPool({
+    theme: props.settings.theme,
+    lineDiffType: props.settings.lineDiffType,
   });
+  createEffect(
+    on(
+      () => [props.settings.theme, props.settings.lineDiffType] as const,
+      ([theme, lineDiffType]) => {
+        void workerPool.setRenderOptions({ theme, lineDiffType });
+      },
+      { defer: true },
+    ),
+  );
   const [searchQuery, setSearchQuery] = createSignal("");
+  const [debouncedSearchQuery, setDebouncedSearchQuery] = createSignal("");
   const [selectedMatch, setSelectedMatch] = createSignal(-1);
   const [toolbarHeight, setToolbarHeight] = createSignal(0);
+
+  let searchDebounceTimer: ReturnType<typeof setTimeout> | undefined;
+  createEffect(() => {
+    const query = searchQuery();
+    clearTimeout(searchDebounceTimer);
+    if (!query.trim()) {
+      setDebouncedSearchQuery("");
+      return;
+    }
+    searchDebounceTimer = setTimeout(() => {
+      setDebouncedSearchQuery(query);
+    }, 120);
+  });
 
   onMount(() => {
     virtualizer.setup(props.scrollContainer ?? document, viewerRef);
@@ -148,8 +182,8 @@ export function DiffViewer(props: Props) {
 
   onCleanup(() => {
     disposed = true;
+    clearTimeout(searchDebounceTimer);
     virtualizer.cleanUp();
-    workerPool.terminate();
   });
 
   // Parse files from diff
@@ -166,10 +200,15 @@ export function DiffViewer(props: Props) {
     const allFiles = parsedFiles();
     if (!order || order.length === 0) return allFiles;
 
+    const orderIndex = new Map<string, number>();
+    for (let i = 0; i < order.length; i += 1) {
+      if (!orderIndex.has(order[i])) orderIndex.set(order[i], i);
+    }
+
     // Sort files by review order (files not in order go at the end)
     return [...allFiles].sort((a, b) => {
-      const aIdx = order.indexOf(a.name);
-      const bIdx = order.indexOf(b.name);
+      const aIdx = orderIndex.get(a.name) ?? -1;
+      const bIdx = orderIndex.get(b.name) ?? -1;
       if (aIdx === -1 && bIdx === -1) return 0;
       if (aIdx === -1) return 1;
       if (bIdx === -1) return -1;
@@ -215,10 +254,14 @@ export function DiffViewer(props: Props) {
     return map;
   });
 
-  const searchMatches = createMemo(() => searchDiffFiles(files(), searchQuery()));
+  const githubDiffByFile = createMemo(() =>
+    groupGithubDiffViewsByFile(props.githubComments, props.githubThreads, props.githubOperations),
+  );
+
+  const searchMatches = createMemo(() => searchDiffFiles(files(), debouncedSearchQuery()));
 
   createEffect(() => {
-    searchQuery();
+    debouncedSearchQuery();
     setSelectedMatch(-1);
   });
 
@@ -253,6 +296,10 @@ export function DiffViewer(props: Props) {
   };
 
   const selectSearchMatch = (index: number) => {
+    if (debouncedSearchQuery() !== searchQuery()) {
+      clearTimeout(searchDebounceTimer);
+      setDebouncedSearchQuery(searchQuery());
+    }
     const matches = searchMatches();
     if (matches.length === 0) return;
 
@@ -271,7 +318,7 @@ export function DiffViewer(props: Props) {
     const match = activeSearchResult();
     return match?.line === undefined
       ? undefined
-      : { line: match.line, side: match.side!, query: searchQuery() };
+      : { line: match.line, side: match.side!, query: debouncedSearchQuery() };
   });
 
   onMount(() => {
@@ -369,7 +416,7 @@ export function DiffViewer(props: Props) {
 
       <div class="diff-viewer flex flex-col gap-3">
         <For each={files()}>
-          {(file) => {
+          {(file, index) => {
             const highlightLine = () => {
               const hl = props.highlightedLine;
               if (hl && hl.file === file.name) {
@@ -377,6 +424,16 @@ export function DiffViewer(props: Props) {
               }
               return undefined;
             };
+            const fileGithubComments = () =>
+              props.githubComments === undefined
+                ? undefined
+                : (githubDiffByFile().commentsByFile.get(file.name) ?? []);
+            const fileGithubThreads = () =>
+              props.githubThreads === undefined
+                ? undefined
+                : (githubDiffByFile().threadsByFile.get(file.name) ?? []);
+            const fileSearchMatch = () =>
+              activeSearchResult()?.fileName === file.name ? activeSearchMatch() : undefined;
 
             return (
               <div
@@ -391,8 +448,8 @@ export function DiffViewer(props: Props) {
               >
                 <FileDiffView
                   githubOperations={props.githubOperations}
-                  githubComments={props.githubComments}
-                  githubThreads={props.githubThreads}
+                  githubComments={fileGithubComments()}
+                  githubThreads={fileGithubThreads()}
                   findingComment={
                     props.findingComment?.filePath === file.name ? props.findingComment : undefined
                   }
@@ -437,7 +494,8 @@ export function DiffViewer(props: Props) {
                   prUrl={props.prUrl}
                   virtualizer={virtualizer}
                   scrollContainer={props.scrollContainer}
-                  activeSearchMatch={activeSearchMatch()}
+                  activeSearchMatch={fileSearchMatch()}
+                  lazyMount={index() >= 4}
                   readOnly={props.readOnly}
                 />
               </div>

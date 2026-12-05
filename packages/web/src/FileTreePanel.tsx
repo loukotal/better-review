@@ -25,6 +25,15 @@ interface TreeNode {
 
 function buildTree(files: FileDiffMetadata[]): TreeNode[] {
   const root: TreeNode[] = [];
+  const childrenMaps = new WeakMap<TreeNode[], Map<string, TreeNode>>();
+  const getLevelMap = (level: TreeNode[]) => {
+    let map = childrenMaps.get(level);
+    if (!map) {
+      map = new Map();
+      childrenMaps.set(level, map);
+    }
+    return map;
+  };
 
   for (const file of files) {
     const parts = file.name.split("/");
@@ -36,7 +45,8 @@ function buildTree(files: FileDiffMetadata[]): TreeNode[] {
       const isLast = i === parts.length - 1;
       currentPath = currentPath ? `${currentPath}/${part}` : part;
 
-      let existing = currentLevel.find((n) => n.name === part);
+      const levelMap = getLevelMap(currentLevel);
+      let existing = levelMap.get(part);
 
       if (!existing) {
         existing = {
@@ -47,6 +57,7 @@ function buildTree(files: FileDiffMetadata[]): TreeNode[] {
           file: isLast ? file : undefined,
         };
         currentLevel.push(existing);
+        levelMap.set(part, existing);
       }
 
       if (!isLast) {
@@ -89,7 +100,7 @@ function getMatchingPaths(files: FileDiffMetadata[], query: string): Set<string>
 }
 
 function DiffStatBadge(props: { file: FileDiffMetadata }) {
-  const stats = () => getFileDiffStats(props.file);
+  const stats = createMemo(() => getFileDiffStats(props.file));
   return (
     <Show when={hasDiffChanges(stats())}>
       <span class="flex items-center gap-1 font-mono text-[0.625rem] leading-none tabular-nums shrink-0">
@@ -237,10 +248,11 @@ export function FileTreePanel(props: FileTreePanelProps) {
     return getMatchingPaths(props.files, query);
   });
 
+  const allFolderPaths = createMemo(() => getAllFolderPaths(tree()));
+
   // All folders expanded by default, minus manually collapsed ones
   // When searching, force expand all matching folders
   const effectiveExpandedFolders = createMemo(() => {
-    const allFolders = new Set(getAllFolderPaths(tree()));
     const matching = matchingPaths();
 
     if (matching) {
@@ -260,7 +272,7 @@ export function FileTreePanel(props: FileTreePanelProps) {
     // Default: all folders expanded, minus manually collapsed
     const collapsed = manuallyCollapsed();
     const expanded = new Set<string>();
-    for (const folder of allFolders) {
+    for (const folder of allFolderPaths()) {
       if (!collapsed.has(folder)) {
         expanded.add(folder);
       }

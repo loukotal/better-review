@@ -376,10 +376,15 @@ const AppContent: Component = () => {
     const allFiles = files();
     if (!order || order.length === 0) return allFiles;
 
+    const orderIndex = new Map<string, number>();
+    for (let i = 0; i < order.length; i += 1) {
+      if (!orderIndex.has(order[i])) orderIndex.set(order[i], i);
+    }
+
     // Sort files by review order (files not in order go at the end)
     return [...allFiles].sort((a, b) => {
-      const aIdx = order.indexOf(a.name);
-      const bIdx = order.indexOf(b.name);
+      const aIdx = orderIndex.get(a.name) ?? -1;
+      const bIdx = orderIndex.get(b.name) ?? -1;
       if (aIdx === -1 && bIdx === -1) return 0;
       if (aIdx === -1) return 1;
       if (bIdx === -1) return -1;

@@ -1,6 +1,6 @@
 import { A, useSearchParams, useLocation } from "@solidjs/router";
 import { useQuery } from "@tanstack/solid-query";
-import { Component, For, Show, createEffect, createSignal, onCleanup } from "solid-js";
+import { Component, For, Show, createEffect, createMemo, createSignal, onCleanup } from "solid-js";
 
 import type { AutomaticReviewStatus } from "@better-review/shared";
 
@@ -242,7 +242,7 @@ const PrListPage: Component = () => {
   };
 
   // Filtered PR list
-  const filteredPrs = () => {
+  const filteredPrs = createMemo(() => {
     let result = prs();
 
     if (showMyPrs()) {
@@ -267,7 +267,7 @@ const PrListPage: Component = () => {
     }
 
     return result;
-  };
+  });
 
   const reviewStatuses = useQuery(() => ({
     queryKey: ["automatic-review-statuses", filteredPrs().map((pr) => pr.url)],
@@ -275,7 +275,14 @@ const PrListPage: Component = () => {
       trpc.prReview.automaticStatuses.query({ prUrls: filteredPrs().map((pr) => pr.url) }),
     enabled: filteredPrs().length > 0,
     staleTime: 0,
-    refetchInterval: 3000,
+    refetchIntervalInBackground: false,
+    refetchInterval: (query) => {
+      const data = query.state.data;
+      const active = data
+        ? Object.values(data).some((item) => item.state === "starting" || item.state === "running")
+        : false;
+      return active ? 3000 : 30000;
+    },
   }));
   const [launching, setLaunching] = createSignal<Set<string>>(new Set());
   const [launchErrors, setLaunchErrors] = createSignal<Record<string, string>>({});

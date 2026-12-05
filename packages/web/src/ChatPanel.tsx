@@ -1226,18 +1226,14 @@ export function ChatPanel(props: ChatPanelProps) {
   const displayError = createMemo(() => sessionError() || chat.error());
 
   // Resize handlers
-  const handleMouseDown = (e: MouseEvent) => {
-    e.preventDefault();
-    setIsResizing(true);
-  };
-
   const handleMouseMove = (e: MouseEvent) => {
-    if (!isResizing()) return;
     const newWidth = Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, e.clientX));
     setWidth(newWidth);
   };
 
   const handleMouseUp = () => {
+    document.removeEventListener("mousemove", handleMouseMove);
+    document.removeEventListener("mouseup", handleMouseUp);
     if (isResizing()) {
       setIsResizing(false);
       // Save width to localStorage
@@ -1249,10 +1245,12 @@ export function ChatPanel(props: ChatPanelProps) {
     }
   };
 
-  onMount(() => {
+  const handleMouseDown = (e: MouseEvent) => {
+    e.preventDefault();
+    setIsResizing(true);
     document.addEventListener("mousemove", handleMouseMove);
     document.addEventListener("mouseup", handleMouseUp);
-  });
+  };
 
   onCleanup(() => {
     document.removeEventListener("mousemove", handleMouseMove);
