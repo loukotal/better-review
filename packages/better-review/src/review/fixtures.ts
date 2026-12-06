@@ -8,7 +8,7 @@ import {
 
 import type { PrReviewSession } from "../pr-review-sessions";
 import { openReviewEngine } from "./engine";
-import type { SubmissionSandbox } from "./microsandbox";
+import type { SubmissionSandbox } from "./sandbox-types";
 
 export const fixtureSession: PrReviewSession = {
   runtimeVersion: 3,

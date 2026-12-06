@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 
 import { reviewBaseRef } from "../pr-checkout";
 import type { PrReviewSession } from "../pr-review-sessions";
-import type { SubmissionSandbox } from "./microsandbox";
+import type { SubmissionSandbox } from "./sandbox-types";
 import type { ToolObservation } from "./tool-observability";
 
 const VERSION = 3;

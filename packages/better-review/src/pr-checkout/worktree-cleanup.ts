@@ -1,7 +1,7 @@
 import { join } from "node:path";
 
 import { runCommand } from "../command";
-import { removeMicrosandboxForWorktree } from "../review/microsandbox";
+import { removeSandboxForWorktree } from "../review/sandbox";
 import { STORE_BASE_DIR } from "../store";
 import { withRepoGitQueue } from "./git-cache";
 import {
@@ -74,7 +74,7 @@ async function getWorktreeRemovalBlocker(worktreePath: string): Promise<string |
 }
 
 async function removePreparedWorktree(repoGitDir: string, worktreePath: string): Promise<void> {
-  await removeMicrosandboxForWorktree(worktreePath);
+  await removeSandboxForWorktree(worktreePath);
   await runGit(repoGitDir, ["worktree", "remove", "--force", worktreePath]);
   await runGit(repoGitDir, ["worktree", "prune"]);
 }

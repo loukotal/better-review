@@ -100,12 +100,13 @@ development.
 
 ### Ports and URLs
 
-| Variable                | Default                 | Purpose                              |
-| ----------------------- | ----------------------- | ------------------------------------ |
-| `WEB_PORT`              | `3000`                  | Vite development server              |
-| `API_PORT`              | `3001`                  | Better Review API                    |
-| `BETTER_REVIEW_API_URL` | `http://127.0.0.1:3001` | API URL used by the CLI or web proxy |
-| `BETTER_REVIEW_WEB_URL` | `http://127.0.0.1:3000` | Browser URL emitted by the CLI       |
+| Variable                | Default                 | Purpose                                    |
+| ----------------------- | ----------------------- | ------------------------------------------ |
+| `WEB_PORT`              | `3000`                  | Vite development server                    |
+| `API_PORT`              | `3001`                  | Better Review API                          |
+| `BETTER_REVIEW_API_URL` | `http://127.0.0.1:3001` | API URL used by the CLI or web proxy       |
+| `BETTER_REVIEW_WEB_URL` | `http://127.0.0.1:3000` | Browser URL emitted by the CLI             |
+| `BETTER_REVIEW_SANDBOX` | `microsandbox`          | Review sandbox: `microsandbox` or `native` |
 
 ## Review sandbox
 
@@ -123,6 +124,22 @@ The sandbox has:
 
 Better Review cleans up its orphaned VMs on startup and removes a worktree's VM when that worktree
 is deleted.
+
+### Native sandbox (optional)
+
+Set `BETTER_REVIEW_SANDBOX=native` to use the operating system's own sandbox instead of a microVM:
+Seatbelt (`sandbox-exec`) on macOS, or bubblewrap (`bwrap`) on Linux. Nothing is downloaded or
+booted, so `pnpm setup:microsandbox` and `~/.microsandbox` aren't needed, and commands start
+instantly. Microsandbox stays the default.
+
+The policy matches the VM's: no network, the checkout and its Git directory read-only, writes
+only to per-submission scratch (which is also `$HOME`), no home directories or other user files,
+and a clean environment with no server credentials. Symlinks can't lead out of the checkout.
+The trade-off is that commands run on the host kernel, so the boundary is a process sandbox
+rather than a VM. They also use the host's `git`, `awk` and shell instead of the VM image's.
+
+On startup the server checks that the sandbox runs `git`, can't read a file outside the review
+and can't reach the network, and refuses to start otherwise.
 
 ### Structured review tools
 

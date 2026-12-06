@@ -9,10 +9,15 @@ import { reviewBaseRef } from "../pr-checkout";
 import type { PrReviewSession } from "../pr-review-sessions";
 import { STORE_BASE_DIR } from "../store";
 import { cleanupOrphanedMicrosandboxes, createReviewMicrosandbox } from "./microsandbox";
+import { createNativeSandbox } from "./native-sandbox";
+import type { SubmissionSandbox } from "./sandbox-types";
 import { ReviewToolCache, StructuredReviewTools } from "./structured-tools";
 
+// BETTER_REVIEW_SANDBOX=native runs the same suite against the OS sandbox instead of a microVM.
+const native = process.env.BETTER_REVIEW_SANDBOX === "native";
+
 test(
-  "real microVM: structured search/read/diff, continuation, immutable caching and failures",
+  `real ${native ? "native sandbox" : "microVM"}: structured search/read/diff, continuation, immutable caching and failures`,
   {
     skip: process.env.BETTER_REVIEW_SANDBOX_TEST !== "1",
     timeout: 120000,
@@ -23,7 +28,7 @@ test(
     const root = await mkdtemp(path.join(cacheRoot, "structured-tools-test-"));
     const owner = path.basename(root);
     t.after(async () => {
-      await cleanupOrphanedMicrosandboxes(owner);
+      if (!native) await cleanupOrphanedMicrosandboxes(owner);
       await rm(root, { recursive: true, force: true });
     });
     const git = (...args: string[]) =>
@@ -105,7 +110,11 @@ test(
       updatedAt: 0,
     };
     git("--git-dir=cache.git", "update-ref", reviewBaseRef(session), baseSha);
-    const vm = await createReviewMicrosandbox(session, owner, owner);
+    const sandbox = (conversation: string): Promise<SubmissionSandbox> =>
+      native
+        ? createNativeSandbox(session, conversation)
+        : createReviewMicrosandbox(session, conversation, owner);
+    const vm = await sandbox(owner);
     await vm.beginSubmission();
     let ended = false;
     try {
@@ -316,10 +325,12 @@ test(
             "added a.b",
           );
           assert.equal((await uncached.diff({ paths: ["source.ts"] })).status, "ok");
-          assert.equal((await vm.execStructured('printf "%s" "$PATH"')).stdout, "/usr/bin:/bin");
+          const trustedPath = (await vm.execStructured('printf "%s" "$PATH"')).stdout;
+          if (native) assert.ok(!trustedPath.includes("sandbox-scratch"), trustedPath);
+          else assert.equal(trustedPath, "/usr/bin:/bin");
           await vm.endSubmission();
           ended = true;
-          const other = await createReviewMicrosandbox(session, `${owner}-other`, owner);
+          const other = await sandbox(`${owner}-other`);
           await other.beginSubmission();
           try {
             const next = new StructuredReviewTools(
