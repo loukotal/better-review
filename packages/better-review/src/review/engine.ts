@@ -24,8 +24,8 @@ import {
 } from "./admission-intent";
 import { reviewerExtension } from "./agent";
 import { measure, startMeasurement } from "./metrics";
-import type { SubmissionSandbox } from "./microsandbox";
 import { assistantParts as parts, TranscriptProjection } from "./projection";
+import type { SubmissionSandbox } from "./sandbox-types";
 
 const ReviewDoc = defineDoc<{ session: string; legacySettlements: string }>({
   kind: "review.session",

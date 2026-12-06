@@ -1,13 +1,25 @@
 import { createHash, randomUUID } from "node:crypto";
-import { readFile, realpath } from "node:fs/promises";
+import { realpath } from "node:fs/promises";
 import path from "node:path";
 
 import { isRuntimeInstalled, Sandbox as MicroVm, type SandboxHandle } from "microsandbox";
 
-import { STORE_BASE_DIR } from "../store";
 import { BoundedOutput } from "./bounded-output";
 import { measure, startMeasurement } from "./metrics";
 import { ResourcePool } from "./resource-pool";
+import {
+  assertLineRange,
+  DEFAULT_COMMAND_TIMEOUT_MS,
+  type FileStat,
+  isInside,
+  linkedGitRoot,
+  quote,
+  readLinesCommand,
+  type SubmissionSandbox,
+  type WorktreeIdentity,
+} from "./sandbox-types";
+
+export type { FileStat, SubmissionSandbox, WorktreeIdentity } from "./sandbox-types";
 
 const OWNER_LABEL = "better-review.pi-durable";
 const WORKTREE_LABEL = "better-review.worktree";
@@ -16,50 +28,8 @@ const DEFAULT_IMAGE =
   "alpine/git@sha256:c0280cf9572316299b08544065d3bf35db65043d5e3963982ec50647d2746e26";
 const DEFAULT_CPU_COUNT = 2;
 const DEFAULT_MEMORY_MIB = 1_024;
-const DEFAULT_COMMAND_TIMEOUT_MS = 120_000;
 const DEFAULT_VM_MAX_DURATION_SECONDS = 6 * 60 * 60;
 const DEFAULT_VM_IDLE_TIMEOUT_SECONDS = 5 * 60;
-
-interface FileStat {
-  isFile: boolean;
-  isDirectory: boolean;
-  isSymbolicLink: boolean;
-  size: number;
-  mtime?: unknown;
-}
-
-export interface SubmissionSandbox {
-  cwd: string;
-  exec(
-    command: string,
-    options?: { cwd?: string; timeoutMs?: number; signal?: AbortSignal },
-  ): Promise<{ stdout: string; stderr: string; exitCode: number }>;
-  /** Trusted repository inspection: no login/startup files and a clean, controlled environment. */
-  execStructured(
-    command: string,
-    options?: { timeoutMs?: number; signal?: AbortSignal },
-  ): Promise<{ stdout: string; stderr: string; exitCode: number }>;
-  readFile(path: string): Promise<string>;
-  readLines(path: string, offset: number, limit: number, signal?: AbortSignal): Promise<string>;
-  readFileBuffer(path: string): Promise<Uint8Array>;
-  writeFile(path: string, content: string | Uint8Array): Promise<void>;
-  stat(path: string): Promise<FileStat>;
-  readdir(path: string): Promise<string[]>;
-  exists(path: string): Promise<boolean>;
-  mkdir(path: string, options?: { recursive?: boolean }): Promise<void>;
-  rm(path: string, options?: { recursive?: boolean; force?: boolean }): Promise<void>;
-  /** Releases its own resources when it rejects; `endSubmission` is only called after success. */
-  beginSubmission(): Promise<void>;
-  endSubmission(): Promise<void>;
-}
-
-export interface WorktreeIdentity {
-  owner: string;
-  repo: string;
-  number: number;
-  headSha: string;
-  worktreePath: string;
-}
 
 interface PoolEntry {
   vm: MicroVm;
@@ -84,8 +54,6 @@ function sandboxPool() {
     },
   ));
 }
-
-const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
 
 function assertMicrosandboxInstalled(): void {
   if (!isRuntimeInstalled()) {
@@ -126,30 +94,6 @@ export function microsandboxSubmissionScratch(
   submissionNonce: string,
 ): string {
   return `${microsandboxScratchRoot(conversationId)}/${submissionNonce}`;
-}
-
-function isInside(parent: string, child: string): boolean {
-  const relative = path.relative(path.resolve(parent), path.resolve(child));
-  return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
-}
-
-async function linkedGitRoot(worktreePath: string): Promise<string> {
-  const gitFile = await readFile(path.join(worktreePath, ".git"), "utf8");
-  const match = /^gitdir:\s*(.+)\s*$/m.exec(gitFile);
-  if (!match?.[1])
-    throw new Error(`Prepared worktree has no linked Git directory: ${worktreePath}`);
-
-  const gitDir = path.resolve(worktreePath, match[1]);
-  const marker = `${path.sep}worktrees${path.sep}`;
-  const markerIndex = gitDir.lastIndexOf(marker);
-  if (markerIndex < 0) throw new Error(`Unexpected linked Git directory: ${gitDir}`);
-
-  const root = await realpath(gitDir.slice(0, markerIndex));
-  const expectedRoot = path.join(STORE_BASE_DIR, "git-cache", "github");
-  if (!isInside(expectedRoot, root)) {
-    throw new Error(`Linked Git directory is outside Better Review's cache: ${root}`);
-  }
-  return root;
 }
 
 async function createPoolEntry(session: WorktreeIdentity, owner = "1"): Promise<PoolEntry> {
@@ -401,22 +345,14 @@ export function createSubmissionSandbox(
     exec: (command, options) => run(command, options),
     execStructured: (command, options) => run(command, options, true),
     async readLines(value, offset, limit, signal) {
-      if (
-        !Number.isSafeInteger(offset) ||
-        offset < 1 ||
-        !Number.isSafeInteger(limit) ||
-        limit < 1 ||
-        limit > 2000
-      )
-        throw new Error("Invalid file line range");
+      assertLineRange(offset, limit);
       const file = assertReadable(value);
       const done = startMeasurement("sandbox.read");
       try {
         // Slice inside the guest. Neither the complete file nor unlimited lines cross the VM boundary.
-        const result = await driver.execStructured(
-          `awk -v start=${offset} -v count=${limit} 'BEGIN { budget=20000 } NR >= start { text=NR ": " $0; size=length(text)+1; if(size > budget) { print substr(text,1,budget); print "[Read output truncated; request a narrower range]"; exit } print text; budget-=size; if (++n >= count) exit }' ${quote(file)}`,
-          { signal },
-        );
+        const result = await driver.execStructured(readLinesCommand(file, offset, limit), {
+          signal,
+        });
         if (result.exitCode !== 0) throw new Error(result.stderr || "Could not read file");
         return result.stdout;
       } finally {

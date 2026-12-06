@@ -3,7 +3,7 @@ import { arr, int, num, obj, oneOf, opt, str } from "@earendil-works/pi-schema";
 
 import { reviewBaseRef } from "../pr-checkout";
 import type { PrReviewSession } from "../pr-review-sessions";
-import type { SubmissionSandbox } from "./microsandbox";
+import type { SubmissionSandbox } from "./sandbox-types";
 import { StructuredReviewTools } from "./structured-tools";
 import { createToolObservability, type ToolObservation } from "./tool-observability";
 

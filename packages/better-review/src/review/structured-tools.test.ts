@@ -8,7 +8,7 @@ import { promisify } from "node:util";
 
 import { reviewBaseRef } from "../pr-checkout";
 import type { PrReviewSession } from "../pr-review-sessions";
-import type { SubmissionSandbox } from "./microsandbox";
+import type { SubmissionSandbox } from "./sandbox-types";
 import {
   decodeGitPath,
   mergeRanges,

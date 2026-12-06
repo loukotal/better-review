@@ -27,13 +27,10 @@ import { ReviewAdmissionConflict } from "./admission-intent";
 import { openReviewEngine, type ReviewEngine } from "./engine";
 import { readLegacyHistory } from "./legacy-history";
 import { reviewMetrics } from "./metrics";
-import {
-  cleanupOrphanedMicrosandboxes,
-  createReviewMicrosandbox,
-  type SubmissionSandbox,
-} from "./microsandbox";
 import { reviewModelIntentSchema, resolveReviewModelIntent } from "./model-intent";
 import { createReviewModels } from "./providers";
+import { cleanupOrphanedSandboxes, createReviewSandbox } from "./sandbox";
+import type { SubmissionSandbox } from "./sandbox-types";
 import { reviewStream, encodeReviewFrame, type ReviewFrame } from "./stream";
 
 export const REVIEW_DATABASE_DIR =
@@ -279,7 +276,7 @@ function service() {
       models,
       readSession: readPrReviewSession,
       ensureCheckout: ensureSessionCheckout,
-      sandbox: (session) => createReviewMicrosandbox(session, session.id),
+      sandbox: createReviewSandbox,
       legacy: readLegacyHistory,
       resolveModel: (intent) =>
         intent ? resolveReviewModelIntent(intent) : resolveCurrentReviewModel(),
@@ -325,9 +322,9 @@ export async function recoverPendingAdmissions(options: {
   }
 }
 export async function startReviewRuntime() {
-  // Lock ownership and the Microsandbox runtime are deliberate fail-fast startup requirements.
+  // Lock ownership and a working review sandbox are deliberate fail-fast startup requirements.
   await service().claim();
-  await cleanupOrphanedMicrosandboxes();
+  await cleanupOrphanedSandboxes({ check: true });
   await service().resume();
   await recoverPendingAdmissions({
     directory: path.join(STORE_BASE_DIR, PR_REVIEW_SESSIONS_NAMESPACE),
@@ -338,7 +335,7 @@ export async function startReviewRuntime() {
 export async function stopReviewRuntime() {
   const previous = active;
   await previous?.close();
-  await cleanupOrphanedMicrosandboxes();
+  await cleanupOrphanedSandboxes();
   if (active === previous) active = undefined;
 }
 export function createReviewApp() {
