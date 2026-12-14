@@ -1,5 +1,27 @@
 # Review performance and verification
 
+## Server diff reads
+
+Opening a PR checks GitHub for its head and base together. A matching cached
+patch and commit list need only that check. On a miss, the server downloads
+the patch and commit list in parallel, then checks both revisions again.
+If either revision moved or verification failed, the page receives a null
+head SHA and the server skips caching the result. A failed commit list is
+retried separately without discarding a verified patch.
+
+The diff-only endpoint also verifies revisions before populating the cache.
+This adds two metadata calls to a cold standalone download. Pull latest skips
+the download entirely for an unchanged full review. Commit diffs use the
+repository and full commit SHA, so branches and short hashes bypass caching.
+
+The process shares in-flight reads. Completed entries expire after five
+minutes and share a 128-entry, estimated 32 MiB LRU budget. Oversized patches
+are returned without retention. The budget excludes running downloads, the
+separate PR metadata cache and browser storage.
+
+Run `node --import tsx --test packages/better-review/src/gh/diff-cache.test.ts`
+for offline checks of request counts, revision changes, retries and eviction.
+
 ## Source lookup
 
 Git-object lookup caches are keyed by canonical repository path and immutable

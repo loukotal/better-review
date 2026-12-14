@@ -14,7 +14,8 @@ import {
   type StoredSession,
 } from "@better-review/shared";
 
-import { parseFullDiff } from "../../diff";
+import { diffFileNames } from "../../diff";
+import { diffCache, type PrRevision } from "../../gh/diff-cache";
 import { GhService } from "../../gh/gh";
 import { preparedWorktreePath, PrCheckoutService, repoGitDirFor } from "../../pr-checkout";
 import {
@@ -85,7 +86,12 @@ const visibleSessions = (sessions: StoredSession[], store: PrReviewSessionServic
 
 export function getOrCreateReviewSession(
   input: z.infer<typeof inputSchema>,
-  options: { forceNew?: boolean; reusePreviousRevision?: boolean; reuseBusy?: boolean } = {},
+  options: {
+    revision?: PrRevision;
+    forceNew?: boolean;
+    reusePreviousRevision?: boolean;
+    reuseBusy?: boolean;
+  } = {},
 ) {
   return Effect.gen(function* () {
     const gh = yield* GhService;
@@ -93,10 +99,8 @@ export function getOrCreateReviewSession(
     const store = yield* PrReviewSessionService;
     const prUrl = canonical(input.prUrl);
     const pr = parsePrUrl(prUrl)!;
-    const [headSha, baseSha, headRef, baseRef] = yield* Effect.all(
-      [gh.getHeadSha(prUrl), gh.getBaseSha(prUrl), gh.getHeadRef(prUrl), gh.getBaseRef(prUrl)],
-      { concurrency: "unbounded" },
-    );
+    const { headSha, baseSha, headRef, baseRef } =
+      options.revision ?? (yield* gh.getPrRevision(prUrl));
     const scope = {
       mode: input.reviewMode ?? "full",
       commitSha: input.reviewMode === "commit" ? (input.commitSha ?? null) : null,
@@ -426,25 +430,20 @@ export const prReviewRouter = router({
               const gh = yield* GhService;
               const checkout = yield* PrCheckoutService;
               const previous = (yield* store.get(input.sessionId))!;
-              const [headSha, baseSha, headRef, baseRef, diff] = yield* Effect.all(
-                [
-                  gh.getHeadSha(previous.prUrl),
-                  gh.getBaseSha(previous.prUrl),
-                  gh.getHeadRef(previous.prUrl),
-                  gh.getBaseRef(previous.prUrl),
-                  gh.getDiff(previous.prUrl),
-                ],
-                { concurrency: "unbounded" },
-              );
-              if (headSha !== (yield* gh.getHeadSha(previous.prUrl)))
-                return yield* Effect.fail(new Error("The PR changed while fetching. Pull again."));
+              const current = yield* gh.getPrRevision(previous.prUrl, true);
               if (
-                previous.headSha === headSha &&
-                previous.baseSha === baseSha &&
+                previous.headSha === current.headSha &&
+                previous.baseSha === current.baseSha &&
                 previous.reviewMode === "full"
               )
                 return { session: previous, changed: false };
-              const files = [...parseFullDiff(diff).keys()];
+              const { diff, revision } = yield* diffCache.atRevision(gh, previous.prUrl, current);
+              if (!revision)
+                return yield* Effect.fail(
+                  new Error("The PR changed or could not be verified. Pull again."),
+                );
+              const { headSha, baseSha, headRef, baseRef } = revision;
+              const files = diffFileNames(diff);
               const prepared = yield* checkout.prepare({
                 ...previous,
                 headSha,
@@ -541,16 +540,20 @@ export const prReviewRouter = router({
             const data = await runEffect(
               Effect.gen(function* () {
                 const gh = yield* GhService;
-                const diff = yield* gh.getDiff(prUrl);
+                const { diff, revision } = yield* diffCache.review(gh, prUrl);
+                if (!revision)
+                  return yield* Effect.fail(
+                    new Error("Could not verify the PR revision. Retry the review."),
+                  );
                 return yield* getOrCreateReviewSession(
                   {
                     prUrl,
                     prNumber: pr.number,
                     repoOwner: pr.owner,
                     repoName: pr.repo,
-                    files: [...parseFullDiff(diff).keys()],
+                    files: diffFileNames(diff),
                   },
-                  { forceNew: input.rerun, reuseBusy: true },
+                  { forceNew: input.rerun, reuseBusy: true, revision },
                 );
               }),
             );

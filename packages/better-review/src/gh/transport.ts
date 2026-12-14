@@ -92,6 +92,7 @@ export const getPrInfo = (urlOrNumber: string) =>
   });
 
 const PULL_REQUEST_CACHE_MS = 30_000;
+const MAX_CACHED_PULL_REQUESTS = 128;
 const pullRequestCache = new Map<
   string,
   { fetchedAt: number; pullRequest: Promise<PullRequest> }
@@ -120,7 +121,10 @@ export const getCachedPullRequest = (urlOrNumber: string, options: { fresh?: boo
             fetchedAt: Date.now(),
             pullRequest: Effect.runPromise(fetchPullRequest(owner, repo, number)),
           };
+    pullRequestCache.delete(key);
     pullRequestCache.set(key, entry);
+    if (pullRequestCache.size > MAX_CACHED_PULL_REQUESTS)
+      pullRequestCache.delete(pullRequestCache.keys().next().value!);
     return yield* Effect.tryPromise({
       try: () => entry.pullRequest,
       catch: (cause) => {

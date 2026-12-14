@@ -32,8 +32,7 @@ import { CircleIcon } from "../icons/circle-icon";
 import { extractLines, extractTextSelection, type SelectedSource } from "../lib/ask-ai-selection";
 import type { FindingCommentRequest } from "../lib/finding-comment";
 import {
-  githubCommentOnHead,
-  githubCommentLocation,
+  type GithubDiffComment,
   githubLocationInPatch,
   githubThreadForComment,
 } from "../lib/github-comment-views";
@@ -78,7 +77,7 @@ const GENERATED_FILE_PATTERNS = [
 ];
 
 interface FileDiffViewProps {
-  githubComments?: GithubCommentView[];
+  githubComments?: GithubDiffComment[];
   githubThreads?: GithubThreadView[];
   githubOperations?: BrowserGithubOperation[];
   findingComment?: FindingCommentRequest | null;
@@ -313,7 +312,9 @@ export function FileDiffView(props: FileDiffViewProps) {
     `;
   };
 
-  const threads = createMemo(() => groupCommentsIntoThreads(props.comments));
+  const threads = createMemo(() =>
+    props.githubComments === undefined ? groupCommentsIntoThreads(props.comments) : undefined,
+  );
   const githubUiStates = new Map<string, ReturnType<typeof createGithubCommentUiState>>();
   // Pierre compares annotation metadata by reference. Keep identity per comment;
   // getters still expose current bodies, permissions and thread/sync metadata.
@@ -324,28 +325,17 @@ export function FileDiffView(props: FileDiffViewProps) {
 
   const lineAnnotations = createMemo(() => {
     const result: DiffLineAnnotation<DiffAnnotationMetadata>[] = [];
-    for (const comment of props.githubComments ?? []) {
-      if (comment.ref.kind !== "review-comment") continue;
-      const location = githubCommentLocation(
-        comment,
-        props.githubOperations ?? [],
-        props.githubComments,
-      );
-      if (
-        !location ||
-        location.path !== props.file.name ||
-        !githubLocationInPatch(location, props.file) ||
-        !githubCommentOnHead(comment, location, props.commentHeadSha) ||
-        props.commitScope
-      )
-        continue;
+    for (const { comment, location } of props.githubComments ?? []) {
+      if (!githubLocationInPatch(location, props.file)) continue;
       let metadata = githubAnnotationMetadata.get(comment.key);
       if (!metadata) {
         const key = comment.key;
         metadata = {
           type: "github-comment",
           get comment() {
-            return props.githubComments?.find((item) => item.key === key) ?? comment;
+            return (
+              props.githubComments?.find((item) => item.comment.key === key)?.comment ?? comment
+            );
           },
           get thread() {
             return githubThreadForComment(
@@ -363,22 +353,20 @@ export function FileDiffView(props: FileDiffViewProps) {
         metadata,
       });
     }
-    const threadMap = threads();
 
-    // Add threads as annotations
-    if (props.githubComments === undefined)
-      Array.from(threadMap.values()).forEach(({ root, replies }) => {
-        // Use line if available, otherwise fall back to original_line for outdated comments
-        const lineNumber = root.line ?? root.original_line;
-        // Skip comments without any line information
-        if (lineNumber === null) return;
+    // Add legacy threads only when there is no GitHub projection.
+    threads()?.forEach(({ root, replies }) => {
+      // Use line if available, otherwise fall back to original_line for outdated comments
+      const lineNumber = root.line ?? root.original_line;
+      // Skip comments without any line information
+      if (lineNumber === null) return;
 
-        result.push({
-          side: (root.side === "LEFT" ? "deletions" : "additions") as AnnotationSide,
-          lineNumber,
-          metadata: { type: "thread", rootComment: root, replies },
-        });
+      result.push({
+        side: (root.side === "LEFT" ? "deletions" : "additions") as AnnotationSide,
+        lineNumber,
+        metadata: { type: "thread", rootComment: root, replies },
       });
+    });
 
     // Add AI annotations
     if (props.aiAnnotations) {
@@ -428,9 +416,20 @@ export function FileDiffView(props: FileDiffViewProps) {
     }
   };
 
-  // Re-render when comments change (length or content)
-  const commentSignature = createMemo(() =>
-    JSON.stringify(
+  // Cards read live comment and thread data through their metadata getters.
+  // Only a change to this file's annotation slots requires a forced diff render.
+  // Legacy threads instead capture their contents at render time.
+  const commentSignature = createMemo(() => {
+    if (props.githubComments) {
+      return JSON.stringify(
+        props.githubComments.map(({ comment, location }) => [
+          comment.key,
+          location.side,
+          location.line,
+        ]),
+      );
+    }
+    return JSON.stringify(
       props.comments.map((comment) => ({
         id: comment.id,
         body: comment.body,
@@ -448,33 +447,9 @@ export function FileDiffView(props: FileDiffViewProps) {
         updatedAt: comment.updated_at,
         canEdit: comment.canEdit,
       })),
-    ),
-  );
-  createEffect(
-    on(
-      commentSignature,
-      () => {
-        setTimeout(rerender, 0);
-      },
-      { defer: true },
-    ),
-  );
-
-  // Polls publish fresh objects even when no annotation changed. `on` alone
-  // does not compare its return value; the memo suppresses no-op forced renders.
-  const githubAnnotationSignature = createMemo(() =>
-    JSON.stringify([
-      props.githubComments?.map((comment) => [
-        comment.key,
-        comment.body,
-        comment.deleted,
-        comment.pending,
-        comment.confirmed?.updatedAt,
-      ]),
-      props.githubThreads?.map((thread) => [thread.key, thread.resolved, thread.pending]),
-    ]),
-  );
-  createEffect(on(githubAnnotationSignature, () => setTimeout(rerender, 0), { defer: true }));
+    );
+  });
+  createEffect(on(commentSignature, () => setTimeout(rerender, 0), { defer: true }));
 
   // Re-render when AI annotations change
   const aiAnnotationSignature = createMemo(() =>
@@ -949,9 +924,7 @@ export function FileDiffView(props: FileDiffViewProps) {
           const dispose = renderGithubCommentCard(div, {
             uiState,
             get comment() {
-              return (
-                props.githubComments?.find((comment) => comment.key === key) ?? metadata.comment
-              );
+              return metadata.comment;
             },
             scope: githubPrScope(props.prUrl),
             get operations() {

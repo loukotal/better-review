@@ -91,6 +91,14 @@ export function isDiffCommentTargetInPatch(
   );
 }
 
+/** Checkout preparation needs only the destination paths, in patch order. */
+export function diffFileNames(diff: string): string[] {
+  const paths = new Set<string>();
+  for (const match of diff.matchAll(/(?:^|\n)diff --git a\/.+ b\/(.+)(?=\n|$)/g))
+    paths.add(match[1]);
+  return [...paths];
+}
+
 // Parse a full unified diff (from `gh pr diff`) into per-file diffs with metadata
 export function parseFullDiff(fullDiff: string): Map<string, FileDiffMeta> {
   const fileDiffs = new Map<string, FileDiffMeta>();

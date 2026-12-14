@@ -18,6 +18,7 @@ import type {
   ProjectGraphqlRateLimit,
 } from "@better-review/shared";
 
+import type { PrRevision } from "./diff-cache";
 import { GhError } from "./errors";
 import { ghProjectMethods, type MoveProjectItemParams } from "./projects";
 import { ghPullRequestMethods } from "./pull-requests";
@@ -64,6 +65,7 @@ export type {
 
 /** GhCli methods */
 interface GhCli {
+  getPrRevision: (prUrl: string, fresh?: boolean) => Effect.Effect<PrRevision, GhError>;
   getDiff: (urlOrNumber: string) => Effect.Effect<string, GhError, never>;
   getPrInfo: (urlOrNumber: string) => Effect.Effect<PrInfo, GhError, never>;
   getPrStatus: (urlOrNumber: string) => Effect.Effect<PrStatus, GhError, never>;
@@ -112,6 +114,7 @@ interface GhCli {
 export type GhServiceApi = GhCli;
 
 const ghCli: GhCli = {
+  getPrRevision: ghPullRequestMethods.getPrRevision,
   getPrInfo: ghPullRequestMethods.getPrInfo,
   getDiff: ghPullRequestMethods.getDiff,
   getPrStatus: ghPullRequestMethods.getPrStatus,

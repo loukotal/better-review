@@ -117,10 +117,8 @@ test("automatic reviews coalesce busy launches while explicit creation always ma
       }),
   } as unknown as PrContextService;
   const gh = {
-    getHeadSha: () => Effect.succeed("A"),
-    getBaseSha: () => Effect.succeed("base"),
-    getHeadRef: () => Effect.succeed("feature"),
-    getBaseRef: () => Effect.succeed("main"),
+    getPrRevision: () =>
+      Effect.succeed({ headSha: "A", baseSha: "base", headRef: "feature", baseRef: "main" }),
     getDiff: () => Effect.succeed(""),
   } as unknown as GhService;
   const checkout = {
@@ -247,6 +245,7 @@ test("pull converts same-SHA commit scope, refreshes changed heads, and hydrates
   session.reviewMode = "commit";
   session.commitSha = session.headSha;
   let latestHead = session.headSha;
+  let downloads = 0;
   let running = false;
   let admissions = 0;
   const store = {
@@ -269,11 +268,13 @@ test("pull converts same-SHA commit scope, refreshes changed heads, and hydrates
     updateSessionHead: () => Effect.void,
   } as unknown as PrContextService;
   const gh = {
-    getHeadSha: () => Effect.succeed(latestHead),
-    getBaseSha: () => Effect.succeed("base"),
-    getHeadRef: () => Effect.succeed("feature"),
-    getBaseRef: () => Effect.succeed("main"),
-    getDiff: () => Effect.succeed(""),
+    getPrRevision: () =>
+      Effect.succeed({ headSha: latestHead, baseSha: "base", headRef: "feature", baseRef: "main" }),
+    getDiff: () =>
+      Effect.sync(() => {
+        downloads++;
+        return "";
+      }),
   } as unknown as GhService;
   const checkout = {
     prepare: () =>
@@ -328,6 +329,7 @@ test("pull converts same-SHA commit scope, refreshes changed heads, and hydrates
   assert.equal(admissions, 1);
   const unchanged = await caller.pullLatest({ sessionId: session.id, prUrl: session.prUrl });
   assert.equal(unchanged.changed, false);
+  assert.equal(downloads, 1, "an unchanged full PR skips the download");
   assert.deepEqual(unchanged.sessionScope, result.sessionScope);
   assert.equal(admissions, 1);
   latestHead = "rewritten-B";

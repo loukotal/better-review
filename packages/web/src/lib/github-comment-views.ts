@@ -462,15 +462,21 @@ export function githubReviewThreadRoot(
   return parent ? githubReviewThreadRoot(parent, comments, operations, seen) : comment;
 }
 
+export interface GithubDiffComment {
+  comment: GithubCommentView;
+  location: NonNullable<ReturnType<typeof githubCommentLocation>>;
+}
+
 export function groupGithubDiffViewsByFile(
   comments: GithubCommentView[] | undefined,
   threads: GithubThreadView[] | undefined,
   operations: BrowserGithubOperation[] | undefined,
+  headSha: string | null | undefined,
 ): {
-  commentsByFile: Map<string, GithubCommentView[]>;
+  commentsByFile: Map<string, GithubDiffComment[]>;
   threadsByFile: Map<string, GithubThreadView[]>;
 } {
-  const commentsByFile = new Map<string, GithubCommentView[]>();
+  const commentsByFile = new Map<string, GithubDiffComment[]>();
   const threadsByFile = new Map<string, GithubThreadView[]>();
   if (!comments || comments.length === 0) return { commentsByFile, threadsByFile };
 
@@ -482,13 +488,13 @@ export function groupGithubDiffViewsByFile(
   for (const comment of comments) {
     if (comment.ref.kind !== "review-comment") continue;
     const location = githubCommentLocation(comment, ops, comments);
-    if (!location) continue;
+    if (!location || !githubCommentOnHead(comment, location, headSha)) continue;
     let fileComments = commentsByFile.get(location.path);
     if (!fileComments) {
       fileComments = [];
       commentsByFile.set(location.path, fileComments);
     }
-    fileComments.push(comment);
+    fileComments.push({ comment, location });
 
     if (knownThreads.size > 0) {
       const thread = githubThreadForComment(comment, threadList, ops, comments);

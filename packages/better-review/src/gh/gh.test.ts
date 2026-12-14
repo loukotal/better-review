@@ -3,7 +3,7 @@ import { test } from "node:test";
 
 import { Effect } from "effect";
 
-import { isDiffCommentTargetInPatch, parseFullDiff } from "../diff";
+import { diffFileNames, isDiffCommentTargetInPatch, parseFullDiff } from "../diff";
 import {
   buildUnifiedDiffFromPullFiles,
   decodeGithubReviewComments,
@@ -304,6 +304,7 @@ rename to src/new-name.ts
   );
 
   const fileDiffs = parseFullDiff(diff);
+  assert.deepEqual(diffFileNames(diff), [...fileDiffs.keys()]);
   assert.equal(fileDiffs.size, 3);
   assert.equal(fileDiffs.get("src/example.ts")?.totalAdded, 2);
   assert.equal(fileDiffs.get("src/example.ts")?.totalRemoved, 1);
@@ -335,9 +336,23 @@ diff --git a/src/deleted.ts b/src/deleted.ts
   );
 
   const fileDiffs = parseFullDiff(diff);
+  assert.deepEqual(diffFileNames(diff), [...fileDiffs.keys()]);
   assert.equal(fileDiffs.size, 2);
   assert.equal(fileDiffs.get("assets/logo.png")?.hunks.length, 0);
   assert.equal(fileDiffs.get("src/deleted.ts")?.hunks.length, 0);
+});
+
+test("checkout paths ignore hunk content and keep the first occurrence of each destination", () => {
+  const diff = [
+    "diff --git a/old file.ts b/new file.ts",
+    "@@ -1 +1 @@",
+    "+diff --git a/hunk b/hunk",
+    " context\rdiff --git a/embedded b/embedded",
+    "diff --git a/other.ts b/other.ts",
+    "diff --git a/new file.ts b/new file.ts",
+  ].join("\n");
+  assert.deepEqual(diffFileNames(diff), ["new file.ts", "other.ts"]);
+  assert.deepEqual(diffFileNames(diff), [...parseFullDiff(diff).keys()]);
 });
 
 test("detects review comment targets outside the parsed patch hunks", () => {

@@ -4,15 +4,18 @@ import { render } from "solid-js/web";
 import { createAssertions } from "../browser-tests/assertions";
 import { DiffViewer, DEFAULT_DIFF_SETTINGS } from "../DiffViewer";
 import type { SelectedSource } from "../lib/ask-ai-selection";
+import type { GithubCommentView, GithubThreadView } from "../lib/github-outbox-projection";
 import type { Annotation } from "../utils/parseReviewTokens";
 import type { PRComment } from "./types";
 
-function mountRefreshFixture(assertions: ReturnType<typeof createAssertions>) {
+function mountRefreshFixture(assertions: ReturnType<typeof createAssertions>, secondFile = false) {
   const host = document.createElement("div");
   host.style.cssText = "position:fixed;inset:10px;overflow:auto;background:#111";
   document.body.append(host);
   const [annotations, setAnnotations] = createSignal<Annotation[]>([]);
   const [comments, setComments] = createSignal<PRComment[]>([]);
+  const [githubComments, setGithubComments] = createSignal<GithubCommentView[]>();
+  const [githubThreads, setGithubThreads] = createSignal<GithubThreadView[]>([]);
   const received: Annotation[] = [],
     selections: SelectedSource[] = [];
   const resolutions: { thread: string; resolved: boolean }[] = [];
@@ -20,8 +23,14 @@ function mountRefreshFixture(assertions: ReturnType<typeof createAssertions>) {
     () => (
       <DiffViewer
         rawDiff={
-          "diff --git a/src/a.ts b/src/a.ts\n--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1,3 +1,3 @@\n before\n-old\n+new\n after\n"
+          "diff --git a/src/a.ts b/src/a.ts\n--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1,3 +1,3 @@\n before\n-old\n+new\n after\n" +
+          (secondFile
+            ? "diff --git a/b.ts b/b.ts\n--- a/b.ts\n+++ b/b.ts\n@@ -1 +1 @@\n-other\n+unrelated\n"
+            : "")
         }
+        prUrl={secondFile ? "https://github.com/o/r/pull/1" : undefined}
+        githubComments={githubComments()}
+        githubThreads={githubThreads()}
         comments={comments()}
         aiAnnotations={annotations()}
         settings={DEFAULT_DIFF_SETTINGS}
@@ -45,6 +54,8 @@ function mountRefreshFixture(assertions: ReturnType<typeof createAssertions>) {
     host,
     setAnnotations,
     setComments,
+    setGithubComments,
+    setGithubThreads,
     received,
     selections,
     resolutions,
@@ -59,6 +70,64 @@ function mountRefreshFixture(assertions: ReturnType<typeof createAssertions>) {
       getSelection()?.removeAllRanges();
     },
   };
+}
+
+export async function testGithubAnnotationRefreshInBrowser() {
+  const fixture = mountRefreshFixture(createAssertions(3000), true);
+  const { host, setGithubComments, setGithubThreads, wait, settle, check } = fixture;
+  const comment: GithubCommentView = {
+    key: "remote:review-comment:1",
+    ref: { source: "remote", kind: "review-comment", id: 1 },
+    raw: { path: "src/a.ts", line: 2, side: "RIGHT", threadId: "t1" },
+    body: "Original",
+    deleted: false,
+    pending: false,
+    operationIds: [],
+  };
+  const thread: GithubThreadView = {
+    key: "remote:thread:t1",
+    ref: { source: "remote", kind: "thread", nodeId: "t1" },
+    resolved: false,
+    pending: false,
+    operationIds: [],
+  };
+  const card = () => host.querySelector('[data-github-comment-key="remote:review-comment:1"]');
+  const row = (index: number) =>
+    host.querySelectorAll("diffs-container")[index]?.shadowRoot?.querySelector("[data-line]");
+  try {
+    setGithubComments([comment]);
+    setGithubThreads([thread]);
+    await wait(() => !!card() && !!row(1));
+    await settle();
+    const first = row(0),
+      second = row(1);
+    const edited = { ...comment, body: "Updated" };
+    setGithubComments([edited]);
+    setGithubThreads([{ ...thread, resolved: true }]);
+    await settle();
+    check(
+      card()?.textContent?.includes("Updated") && card()?.querySelector("[data-thread-resolved]"),
+      "Body and resolution must update in place",
+    );
+    check(
+      first?.isConnected && second?.isConnected,
+      "Card updates must preserve source rows in both files",
+    );
+    setGithubComments([{ ...edited, raw: { path: "b.ts", line: 1, side: "LEFT" } }]);
+    await settle();
+    check(
+      host.querySelectorAll("[data-github-comment-key]").length === 1 &&
+        card()?.closest("#file-b\\.ts") &&
+        card()?.closest("[slot]")?.getAttribute("slot") === "annotation-deletions-1",
+      "Moving a comment must remove its previous slot and use the new file and side",
+    );
+    setGithubComments([]);
+    await settle();
+    check(!card(), "An empty projection must remove the last comment");
+    return fixture.result();
+  } finally {
+    fixture.close();
+  }
 }
 
 export async function testSameIdFindingOriginRefreshInBrowser() {

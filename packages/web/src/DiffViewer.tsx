@@ -1,5 +1,6 @@
 import { parsePatchFiles, SVGSpriteSheet, Virtualizer, type FileDiffMetadata } from "@pierre/diffs";
 import { WorkerPoolManager } from "@pierre/diffs/worker";
+import { replaceEqualDeep } from "@tanstack/solid-query";
 import {
   For,
   Show,
@@ -17,7 +18,7 @@ import type { DiffSettings, PRComment } from "./diff/types";
 import type { SelectedSource } from "./lib/ask-ai-selection";
 import { searchDiffFiles } from "./lib/diff-search";
 import type { FindingCommentRequest } from "./lib/finding-comment";
-import { groupGithubDiffViewsByFile } from "./lib/github-comment-views";
+import { groupGithubDiffViewsByFile, type GithubDiffComment } from "./lib/github-comment-views";
 import type { BrowserGithubOperation } from "./lib/github-outbox";
 import type { GithubCommentView, GithubThreadView } from "./lib/github-outbox-projection";
 import type { SelectionBubbleAnchor } from "./lib/selection-bubble";
@@ -255,7 +256,12 @@ export function DiffViewer(props: Props) {
   });
 
   const githubDiffByFile = createMemo(() =>
-    groupGithubDiffViewsByFile(props.githubComments, props.githubThreads, props.githubOperations),
+    groupGithubDiffViewsByFile(
+      props.commitScope ? [] : props.githubComments,
+      props.githubThreads,
+      props.githubOperations,
+      props.commentHeadSha,
+    ),
   );
 
   const searchMatches = createMemo(() => searchDiffFiles(files(), debouncedSearchQuery()));
@@ -424,14 +430,20 @@ export function DiffViewer(props: Props) {
               }
               return undefined;
             };
-            const fileGithubComments = () =>
+            // Keep unchanged cards idle on polls. Undefined enables legacy comments.
+            const fileGithubComments = createMemo<GithubDiffComment[] | undefined>((previous) =>
               props.githubComments === undefined
                 ? undefined
-                : (githubDiffByFile().commentsByFile.get(file.name) ?? []);
-            const fileGithubThreads = () =>
+                : replaceEqualDeep(
+                    previous,
+                    githubDiffByFile().commentsByFile.get(file.name) ?? [],
+                  ),
+            );
+            const fileGithubThreads = createMemo<GithubThreadView[] | undefined>((previous) =>
               props.githubThreads === undefined
                 ? undefined
-                : (githubDiffByFile().threadsByFile.get(file.name) ?? []);
+                : replaceEqualDeep(previous, githubDiffByFile().threadsByFile.get(file.name) ?? []),
+            );
             const fileSearchMatch = () =>
               activeSearchResult()?.fileName === file.name ? activeSearchMatch() : undefined;
 

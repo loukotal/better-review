@@ -30,6 +30,8 @@ export function GithubCommentCard(props: {
   embedded?: boolean;
   threadActions?: boolean;
 }) {
+  // Polls replace comment objects even when the Markdown is unchanged.
+  const displayBody = createMemo(() => props.displayBody ?? props.comment.body);
   const details = createMemo(() => remoteCommentDetails(props.comment));
   const { mode, setMode, saving, setSaving, error, setError } =
     props.uiState ?? createGithubCommentUiState();
@@ -207,7 +209,7 @@ export function GithubCommentCard(props: {
           <div
             data-comment-body
             class="typeset text-sm text-text-muted"
-            innerHTML={parseMarkdown(props.displayBody ?? props.comment.body, {
+            innerHTML={parseMarkdown(displayBody(), {
               owner: props.scope.owner,
               repo: props.scope.repo,
             })}

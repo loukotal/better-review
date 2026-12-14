@@ -2,6 +2,7 @@ import { parsePatchFiles } from "@pierre/diffs";
 import { Effect } from "effect";
 import { z } from "zod";
 
+import { diffCache } from "../../gh/diff-cache";
 import { GhService } from "../../gh/gh";
 import { PrCheckoutService } from "../../pr-checkout";
 import { getOrGenerateReadingDiff } from "../../reading-diff";
@@ -44,7 +45,7 @@ export const prRouter = router({
     runEffect(
       Effect.gen(function* () {
         const gh = yield* GhService;
-        return { diff: yield* gh.getDiff(input.url) };
+        return { diff: (yield* diffCache.review(gh, input.url)).diff };
       }),
     ),
   ),
@@ -103,31 +104,30 @@ export const prRouter = router({
           const gh = yield* GhService;
           const checkout = yield* PrCheckoutService;
           const pr = yield* gh.getPrInfo(input.url);
-          const [headSha, baseSha, headRef, baseRef] = yield* Effect.all(
-            [
-              gh.getHeadSha(input.url),
-              gh.getBaseSha(input.url),
-              gh.getHeadRef(input.url),
-              gh.getBaseRef(input.url),
-            ],
-            { concurrency: "unbounded" },
-          );
-          let diff: string;
-          if (input.sha) {
-            diff = yield* gh.getCommitDiff({ owner: pr.owner, repo: pr.repo, sha: input.sha });
-          } else {
-            diff = yield* gh.getDiff(input.url);
-          }
-          const files = parsePatchFiles(diff)
-            .flatMap((patch) => patch.files)
-            .map((file) => file.name);
-
+          const { diff, revision } = input.sha
+            ? yield* Effect.all(
+                {
+                  diff: gh.getCommitDiff({ owner: pr.owner, repo: pr.repo, sha: input.sha }),
+                  revision: gh.getPrRevision(input.url),
+                },
+                { concurrency: "unbounded" },
+              )
+            : yield* diffCache.review(gh, input.url);
+          if (!revision)
+            return yield* Effect.fail(
+              new Error("Could not verify the PR revision. Retry the reading diff."),
+            );
+          const { headSha, baseSha, headRef, baseRef } = revision;
           return yield* Effect.tryPromise({
             try: () =>
               getOrGenerateReadingDiff(diff, {
                 force: input.force,
                 sourceHeadSha: input.sha ?? headSha,
                 prepareRepository: async () => {
+                  // Cached reports and callers joining an existing analysis need no checkout.
+                  const files = parsePatchFiles(diff)
+                    .flatMap((patch) => patch.files)
+                    .map((file) => file.name);
                   const prepared = await Effect.runPromise(
                     checkout.prepare({
                       owner: pr.owner,
@@ -236,32 +236,22 @@ export const prRouter = router({
         const log = logPrLoad("pr.core", startTime);
         const gh = yield* GhService;
 
-        const headBefore = yield* gh
-          .getHeadSha(input.url, true)
-          .pipe(Effect.orElseSucceed(() => null));
-        const [diff, info, commits] = yield* Effect.all(
+        const [patch, info] = yield* Effect.all(
           [
-            gh.getDiff(input.url).pipe(log.timed("getDiff")),
+            diffCache
+              .review(gh, input.url, { includeCommits: true })
+              .pipe(log.timed("review diff")),
             gh.getPrInfo(input.url).pipe(log.timed("getPrInfo")),
-            gh.listCommits(input.url).pipe(log.optional("listCommits", [])),
           ],
           { concurrency: "unbounded" },
         );
-
         yield* Effect.log(`[pr.core] DONE url=${input.url} total=${Date.now() - startTime}ms`);
-        const [headAfter, comparisonBaseSha] = yield* Effect.all(
-          [
-            gh.getHeadSha(input.url, true).pipe(Effect.orElseSucceed(() => null)),
-            gh.getBaseSha(input.url).pipe(Effect.orElseSucceed(() => null)),
-          ],
-          { concurrency: "unbounded" },
-        );
         return {
-          diff,
+          diff: patch.diff,
           info,
-          commits,
-          headSha: headBefore === headAfter ? headAfter : null,
-          comparisonBaseSha,
+          commits: patch.commits ?? [],
+          headSha: patch.revision?.headSha ?? null,
+          comparisonBaseSha: patch.comparisonBaseSha,
         };
       }),
     ),

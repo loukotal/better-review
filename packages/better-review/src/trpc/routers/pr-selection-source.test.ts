@@ -12,11 +12,17 @@ test("PR source metadata distinguishes changing heads and actual expanded source
   const freshReads: boolean[] = [];
   const fileReads: unknown[] = [];
   const gh = {
-    getHeadSha: (_url: string, fresh = false) =>
+    getPrRevision: (_url: string, fresh = false) =>
       Effect.sync(() => {
         freshReads.push(fresh);
-        return heads.shift() ?? "new";
+        return {
+          headSha: heads.shift(),
+          baseSha: "comparison-base",
+          headRef: "topic",
+          baseRef: "main",
+        };
       }),
+    getHeadSha: () => Effect.succeed("new"),
     getBaseSha: () => Effect.succeed("comparison-base"),
     getDiff: () => Effect.succeed("patch"),
     getPrInfo: () => Effect.succeed({ owner: "o", repo: "r", number: "1" }),

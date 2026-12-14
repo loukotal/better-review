@@ -82,3 +82,31 @@ test("searchDiffFiles includes matching file paths", () => {
     },
   ]);
 });
+
+test("searchDiffFiles skips gaps and maps each side using its own hunk offsets", () => {
+  const first = file.hunks[0];
+  const separated = {
+    ...file,
+    isPartial: false,
+    additionLines: ["hit A", "hit outside", "hit B", "hit C"],
+    deletionLines: ["hit outside", "hit D", "hit outside"],
+    hunks: [
+      { ...first, additionStart: 1, additionCount: 1, deletionCount: 0 },
+      {
+        ...first,
+        additionLineIndex: 2,
+        additionStart: 3,
+        additionCount: 2,
+        deletionLineIndex: 1,
+        deletionStart: 2,
+        deletionCount: 1,
+      },
+    ],
+  };
+  assert.deepEqual(searchDiffFiles([separated], " HIT "), [
+    { fileName: file.name, line: 1, side: "RIGHT", preview: "hit A" },
+    { fileName: file.name, line: 3, side: "RIGHT", preview: "hit B" },
+    { fileName: file.name, line: 4, side: "RIGHT", preview: "hit C" },
+    { fileName: file.name, line: 2, side: "LEFT", preview: "hit D" },
+  ]);
+});

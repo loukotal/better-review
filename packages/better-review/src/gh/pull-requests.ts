@@ -2,6 +2,7 @@ import { Effect, Schema } from "effect";
 
 import type { PrCommit, ReviewState, SearchedPr, CiStatus } from "@better-review/shared";
 
+import { diffCache } from "./diff-cache";
 import { GhError } from "./errors";
 import { readAllReviewThreads } from "./review-threads";
 import {
@@ -387,20 +388,21 @@ export const ghPullRequestMethods = {
     ),
 
   getCommitDiff: (params: { owner: string; repo: string; sha: string }) =>
-    Effect.gen(function* () {
-      // Use Accept header to get diff format
-      return yield* runGh(
-        "api",
-        `repos/${params.owner}/${params.repo}/commits/${params.sha}`,
-        "-H",
-        "Accept: application/vnd.github.diff",
-      );
-    }).pipe(
-      Effect.mapError((cause) => new GhError({ command: "getCommitDiff", cause })),
-      Effect.withSpan("GhService.getCommitDiff", {
-        attributes: { sha: params.sha },
-      }),
-    ),
+    diffCache
+      .commit(
+        params,
+        runGh(
+          "api",
+          `repos/${params.owner}/${params.repo}/commits/${params.sha}`,
+          "-H",
+          "Accept: application/vnd.github.diff",
+        ).pipe(Effect.mapError((cause) => new GhError({ command: "getCommitDiff", cause }))),
+      )
+      .pipe(
+        Effect.withSpan("GhService.getCommitDiff", {
+          attributes: { sha: params.sha },
+        }),
+      ),
 
   searchReviewRequested: () =>
     Effect.gen(function* () {
@@ -626,6 +628,17 @@ export const ghPullRequestMethods = {
     }).pipe(
       Effect.mapError((cause) => new GhError({ command: "getPrCiStatus", cause })),
       Effect.withSpan("GhService.getPrCiStatus", { attributes: { prUrl } }),
+    ),
+
+  getPrRevision: (prUrl: string, fresh = false) =>
+    getCachedPullRequest(prUrl, { fresh }).pipe(
+      Effect.map(({ head, base }) => ({
+        headSha: head.sha,
+        headRef: head.ref,
+        baseSha: base.sha,
+        baseRef: base.ref,
+      })),
+      Effect.mapError((cause) => new GhError({ command: "getPrRevision", cause })),
     ),
 
   getHeadSha: (prUrl: string, fresh = false) =>
