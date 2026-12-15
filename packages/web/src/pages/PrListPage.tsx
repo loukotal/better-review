@@ -227,6 +227,7 @@ const PrListPage: Component = () => {
   const showDrafts = () => searchParams.drafts === "1";
   const showNeedsReview = () => searchParams.needsReview !== "0";
   const repoFilter = () => searchParams.repo ?? "";
+  const authorFilter = () => [searchParams.author ?? ""].flat()[0] ?? "";
   const location = useLocation();
   const listReturnTo = () => prListReturnPath(`${location.pathname}${location.search}`);
   let listScroll: HTMLElement | undefined;
@@ -239,6 +240,12 @@ const PrListPage: Component = () => {
   const uniqueRepos = () => {
     const repos = prs().map((pr: SearchedPr) => pr.repository.nameWithOwner);
     return [...new Set(repos)].sort();
+  };
+
+  const uniqueAuthors = () => {
+    const authors = new Set(prs().map((pr: SearchedPr) => pr.author.login));
+    if (authorFilter()) authors.add(authorFilter());
+    return [...authors].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" }));
   };
 
   // Filtered PR list
@@ -264,6 +271,10 @@ const PrListPage: Component = () => {
 
     if (repoFilter()) {
       result = result.filter((pr: SearchedPr) => pr.repository.nameWithOwner === repoFilter());
+    }
+
+    if (authorFilter()) {
+      result = result.filter((pr: SearchedPr) => pr.author.login === authorFilter());
     }
 
     return result;
@@ -504,6 +515,23 @@ const PrListPage: Component = () => {
               >
                 <option value="">All repos</option>
                 <For each={uniqueRepos()}>{(repo) => <option value={repo}>{repo}</option>}</For>
+              </Select>
+              <Select
+                id="author-filter"
+                aria-label="Filter by author"
+                compact
+                value={authorFilter()}
+                onChange={(e) => setSearchParams({ author: e.currentTarget.value || undefined })}
+                class={
+                  authorFilter()
+                    ? "w-40 min-w-0 max-w-full flex-1 border-accent text-accent sm:w-auto sm:flex-none"
+                    : "w-40 min-w-0 max-w-full flex-1 text-text-muted hover:border-text-faint sm:w-auto sm:flex-none"
+                }
+              >
+                <option value="">All authors</option>
+                <For each={uniqueAuthors()}>
+                  {(author) => <option value={author}>{author}</option>}
+                </For>
               </Select>
             </div>
           </div>
