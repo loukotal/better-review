@@ -68,7 +68,9 @@ export function createGithubTransport({
     let timer: ReturnType<typeof setTimeout> | undefined;
     let onAbort: (() => void) | undefined;
     let sent = false;
+    let validationFailure: Failure | undefined;
     const cancelled = () =>
+      validationFailure ??
       new Failure(
         error("network", "GitHub request was cancelled or timed out.", true),
         sent && method !== "GET",
@@ -132,6 +134,36 @@ export function createGithubTransport({
               limited || response.status >= 500,
             );
             diagnostic.httpStatus = response.status;
+            if (
+              response.status === 422 &&
+              method === "POST" &&
+              /\/pulls\/\d+\/(?:comments|reviews)$/.test(path)
+            ) {
+              validationFailure = new Failure(diagnostic, false, 422);
+              const details: unknown = await response.json().catch(() => null);
+              if (
+                object(details) &&
+                Array.isArray(details.errors) &&
+                details.errors.some(
+                  (entry: unknown) =>
+                    object(entry) &&
+                    entry.resource === "PullRequestReview" &&
+                    entry.code === "custom" &&
+                    entry.field === "user_id" &&
+                    entry.message === "user_id can only have one pending review per pull request",
+                )
+              ) {
+                throw new Failure(
+                  {
+                    ...diagnostic,
+                    code: "pending-review",
+                    message: "Finish your pending GitHub review before retrying.",
+                  },
+                  false,
+                  422,
+                );
+              }
+            }
             if (limited) {
               const delay =
                 retryAfter !== null && /^\d+(\.\d+)?$/.test(retryAfter)

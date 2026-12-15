@@ -191,15 +191,16 @@ async function select(prUrl: string, id: string) {
       const context = yield* PrContextService;
       const store = yield* PrReviewSessionService;
       const session = yield* store.get(id);
-      const list = yield* context.listSessions(prUrl);
-      if (
-        !isPrReviewSession(session) ||
-        canonical(session.prUrl) !== prUrl ||
-        !list.sessions.some((item) => item.id === id)
-      )
+      if (!isPrReviewSession(session))
         return yield* Effect.fail(new Error("Review session not found for PR"));
-      yield* context.setActiveSession(prUrl, id);
-      yield* context.registerSession(id, prUrl);
+      const savedPrUrl = canonical(session.prUrl);
+      if (savedPrUrl.toLowerCase() !== prUrl.toLowerCase())
+        return yield* Effect.fail(new Error("Review session not found for PR"));
+      const list = yield* context.listSessions(savedPrUrl);
+      if (!list.sessions.some((item) => item.id === id))
+        return yield* Effect.fail(new Error("Review session not found for PR"));
+      yield* context.setActiveSession(savedPrUrl, id);
+      yield* context.registerSession(id, savedPrUrl);
       yield* context.setSessionScope(id, {
         mode: session.reviewMode,
         commitSha: session.commitSha,

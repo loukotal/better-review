@@ -59,7 +59,10 @@ test("selecting history keeps the saved revision; historical source references a
   });
   session.reviewMode = "commit";
   session.commitSha = session.headSha;
-  const switched = await caller.switch({ prUrl: session.prUrl, sessionId: session.id });
+  const switched = await caller.switch({
+    prUrl: "https://github.com/Acme/App/pull/1",
+    sessionId: session.id,
+  });
   assert.deepEqual(switched.sessionScope, { mode: "commit", commitSha: session.headSha });
   assert.equal(
     (await caller.source({ sessionId: session.id, path: "source.ts", ref: "old" })).ref,
@@ -242,6 +245,7 @@ test("automatic reviews coalesce busy launches while explicit creation always ma
 
 test("pull converts same-SHA commit scope, refreshes changed heads, and hydrates unchanged scope", async (t) => {
   let session = structuredClone(fixtureSession);
+  session.prUrl = "https://github.com/Acme/App/pull/1";
   session.reviewMode = "commit";
   session.commitSha = session.headSha;
   let latestHead = session.headSha;
@@ -255,13 +259,15 @@ test("pull converts same-SHA commit scope, refreshes changed heads, and hydrates
         session = structuredClone(value);
       }),
   } as unknown as PrReviewSessionService;
-  const list = () =>
-    Effect.succeed({
-      sessions: [{ id: session.id, headSha: session.headSha, createdAt: 1, hidden: false }],
-      activeSessionId: session.id,
-    });
   const context = {
-    listSessions: list,
+    listSessions: (prUrl: string) =>
+      Effect.succeed({
+        sessions:
+          prUrl === session.prUrl
+            ? [{ id: session.id, headSha: session.headSha, createdAt: 1, hidden: false }]
+            : [],
+        activeSessionId: session.id,
+      }),
     setActiveSession: () => Effect.void,
     registerSession: () => Effect.void,
     setSessionScope: () => Effect.void,
@@ -333,7 +339,7 @@ test("pull converts same-SHA commit scope, refreshes changed heads, and hydrates
   assert.deepEqual(unchanged.sessionScope, result.sessionScope);
   assert.equal(admissions, 1);
   latestHead = "rewritten-B";
-  const changed = await caller.pullLatest({ sessionId: session.id, prUrl: session.prUrl });
+  const changed = await caller.pullLatest({ sessionId: session.id, prUrl: fixtureSession.prUrl });
   assert.equal(changed.changed, true);
   assert.equal(changed.headSha, latestHead);
   assert.deepEqual(changed.sessionScope, {

@@ -396,6 +396,8 @@ export class OutboxWorker {
           permission: "Check GitHub write access and comment ownership, then retry.",
           "target-changed":
             "The comment changed. Recover saved content and review the latest version.",
+          "pending-review":
+            "You already have a pending review for this PR on GitHub. Finish that review before retrying, or recover the saved comment and add it to the pending review.",
           "head-changed":
             "Cannot post because the PR changed. Your text is saved. Copy it and post on the latest diff; other comments can still send.",
           invalid: "Check the comment target and request format before retrying.",

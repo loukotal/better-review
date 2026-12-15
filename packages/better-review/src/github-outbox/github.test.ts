@@ -736,6 +736,34 @@ test("inline comment rejects when a rebase removed its reviewed commit", async (
   }
 });
 
+test("inline comment reports a pending review separately from other HTTP 422 errors", async () => {
+  for (const [message, code] of [
+    ["user_id can only have one pending review per pull request", "pending-review"],
+    ["Unrecognized validation detail", "invalid"],
+  ] as const) {
+    const f = fixture([
+      user(),
+      head(),
+      {
+        path: "/repos/acme/repo/pulls/3/comments",
+        method: "POST",
+        status: 422,
+        data: {
+          errors: [{ resource: "PullRequestReview", code: "custom", field: "user_id", message }],
+        },
+      },
+    ]);
+    const result = await f.adapter.dispatch(operation(staleInline));
+    assert.equal(result.outcome, "rejected");
+    assert.ok("error" in result);
+    assert.equal(result.error.code, code);
+    assert.equal(result.error.httpStatus, 422);
+    assert.equal(result.error.retryable, false);
+    assert.ok(!result.error.message.includes(message));
+    f.done();
+  }
+});
+
 test("inline range stays pinned even if head moves after preflight", async () => {
   const anchor = {
     path: "src/a.ts",
@@ -1303,6 +1331,20 @@ test("successful headers with a stuck response body still time out uncertain", a
   });
   assert.equal((await adapter.dispatch(operation())).outcome, "uncertain");
   assert.equal(writes, 1);
+});
+
+test("HTTP 422 remains a definite rejection when validation details stall", async () => {
+  const adapter = createGithubOutboxAdapter({
+    fetch: async (input, init) => {
+      if (init?.method === "POST") return new Response(new ReadableStream(), { status: 422 });
+      return Response.json(String(input).endsWith("/user") ? actor : { head: { sha } });
+    },
+    token: async () => "token",
+    timeoutMs: 15,
+  });
+  const result = await adapter.dispatch(operation(staleInline));
+  assert.equal(result.outcome, "rejected");
+  assert.ok("error" in result && result.error.httpStatus === 422);
 });
 
 test("rate limit Retry-After and reset headers produce safe retry timestamps", async () => {

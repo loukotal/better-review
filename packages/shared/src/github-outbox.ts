@@ -94,6 +94,7 @@ export interface GithubOutboxError {
     | "network"
     | "head-changed"
     | "target-changed"
+    | "pending-review"
     | "dependency"
     | "invalid"
     | "conflict"
