@@ -1,4 +1,4 @@
-import { parsePatchFiles, type FileDiffMetadata } from "@pierre/diffs";
+import { type FileDiffMetadata } from "@pierre/diffs";
 import { useSearchParams, useLocation } from "@solidjs/router";
 import {
   type Component,
@@ -65,6 +65,7 @@ import {
 } from "./lib/github-comment-views";
 import type { GithubCommentView } from "./lib/github-outbox-projection";
 import { githubPrScope, githubWrites, queueGithubWrite } from "./lib/github-writes";
+import { parsePatchFilesCached } from "./lib/parse-patch-cache";
 import {
   resolvePrTab,
   prListReturnPath,
@@ -308,7 +309,7 @@ const AppContent: Component = () => {
   // Session hydration needs paths before DiffViewer mounts. Reuse the same parsed files there.
   const parsedDiffFiles = createMemo(() => {
     const raw = activeDiff();
-    return raw ? parsePatchFiles(raw).flatMap((patch) => patch.files) : [];
+    return raw ? parsePatchFilesCached(raw) : [];
   });
   createEffect(() => {
     const parsed = parsedDiffFiles();

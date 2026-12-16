@@ -110,3 +110,8 @@ test("searchDiffFiles skips gaps and maps each side using its own hunk offsets",
     { fileName: file.name, line: 2, side: "LEFT", preview: "hit D" },
   ]);
 });
+
+test("searchDiffFiles stops at the configured match limit", () => {
+  const limited = searchDiffFiles([file], "e", { limit: 2 });
+  assert.equal(limited.length, 2);
+});

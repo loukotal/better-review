@@ -64,18 +64,28 @@ import {
   THEME_SELECTION_COLORS,
 } from "./types";
 
-// Large file thresholds
-const LARGE_FILE_LINE_THRESHOLD = 2000;
-// Patterns for generated/lock files that are rarely useful to review
+const LARGE_FILE_LINE_THRESHOLD = 1000;
 const GENERATED_FILE_PATTERNS = [
   /package-lock\.json$/,
   /yarn\.lock$/,
   /pnpm-lock\.yaml$/,
+  /bun\.lockb?$/,
+  /uv\.lock$/,
+  /Cargo\.lock$/,
   /Podfile\.lock$/,
   /Gemfile\.lock$/,
   /composer\.lock$/,
-  /\.min\.js$/,
-  /\.min\.css$/,
+  /poetry\.lock$/,
+  /flake\.lock$/,
+  /mix\.lock$/,
+  /go\.sum$/,
+  /\.snap$/,
+  /\.generated\.[^/]+$/,
+  /\.g\.(?:ts|dart|cs)$/,
+  /\.pb\.(?:ts|js|go)$/,
+  /\.d\.ts\.map$/,
+  /\.min\.(?:js|css)$/,
+  /\.bundle\.js$/,
 ];
 
 interface FileDiffViewProps {
@@ -426,6 +436,7 @@ export function FileDiffView(props: FileDiffViewProps) {
   // Only a change to this file's annotation slots requires a forced diff render.
   // Legacy threads instead capture their contents at render time.
   const commentSignature = createMemo(() => {
+    if (collapsed()) return "";
     if (props.githubComments) {
       return JSON.stringify(
         props.githubComments.map(({ comment, location }) => [
@@ -455,11 +466,20 @@ export function FileDiffView(props: FileDiffViewProps) {
       })),
     );
   });
-  createEffect(on(commentSignature, () => setTimeout(rerender, 0), { defer: true }));
+  createEffect(
+    on(
+      commentSignature,
+      () => {
+        if (!collapsed() && instance) setTimeout(rerender, 0);
+      },
+      { defer: true },
+    ),
+  );
 
   // Re-render when AI annotations change
-  const aiAnnotationSignature = createMemo(() =>
-    JSON.stringify(
+  const aiAnnotationSignature = createMemo(() => {
+    if (collapsed()) return "";
+    return JSON.stringify(
       (props.aiAnnotations ?? []).map((annotation) => ({
         id: annotation.id,
         file: annotation.file,
@@ -469,28 +489,33 @@ export function FileDiffView(props: FileDiffViewProps) {
         sessionId: annotation.origin?.sessionId,
         revision: annotation.origin?.revision,
       })),
-    ),
-  );
+    );
+  });
   createEffect(
     on(
       aiAnnotationSignature,
       () => {
-        setTimeout(rerender, 0);
+        if (!collapsed() && instance) setTimeout(rerender, 0);
       },
       { defer: true },
     ),
   );
 
-  // Re-render when settings change
+  // Re-render when settings change; park far-offscreen files instead of rebuilding all at once.
   createEffect(
     on(
       () => ({ ...props.settings, ...uiDisplay(), readOnly: props.readOnly }),
       () => {
         if (instance && _containerRef) {
-          // Clean up and recreate with new settings
-          // Note: fileContentLoaded is preserved since oldLines/newLines are on the file object
           cancelFocus?.();
-          createInstance(_containerRef);
+          const rect = _containerRef.getBoundingClientRect();
+          const farOffscreen =
+            rect.height > 0 && (rect.bottom < -500 || rect.top > window.innerHeight + 500);
+          if (farOffscreen && canParkInstance()) {
+            parkInstance();
+          } else {
+            createInstance(_containerRef);
+          }
         }
       },
       { defer: true },
@@ -1058,6 +1083,67 @@ export function FileDiffView(props: FileDiffViewProps) {
   };
 
   let mountObserver: IntersectionObserver | undefined;
+  let parkObserver: IntersectionObserver | undefined;
+
+  const canParkInstance = () =>
+    !fileContentLoaded &&
+    !pendingComment() &&
+    !aiCandidate() &&
+    !props.activeSearchMatch &&
+    !props.findingComment &&
+    !props.highlightedLine &&
+    ![...commentDrafts.values()].some((draft) => !!draft.body.trim()) &&
+    ![...githubUiStates.values()].some((state) => state.mode() !== undefined);
+
+  const observeForMount = (el: HTMLDivElement) => {
+    mountObserver?.disconnect();
+    mountObserver = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) ensureMounted();
+      },
+      { root: props.scrollContainer ?? null, rootMargin: "500px 0px" },
+    );
+    mountObserver.observe(el);
+  };
+
+  const observeForPark = (el: HTMLDivElement) => {
+    parkObserver?.disconnect();
+    parkObserver = undefined;
+    if (typeof IntersectionObserver === "undefined") return;
+    let sawIntersecting = false;
+    parkObserver = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[entries.length - 1];
+        if (!entry) return;
+        if (entry.isIntersecting) {
+          sawIntersecting = true;
+          return;
+        }
+        if (sawIntersecting && canParkInstance()) {
+          parkInstance();
+        }
+      },
+      { root: props.scrollContainer ?? null, rootMargin: "2500px 0px" },
+    );
+    parkObserver.observe(el);
+  };
+
+  const parkInstance = () => {
+    if (!instance || !_containerRef) return;
+    const height = _containerRef.getBoundingClientRect().height;
+    parkObserver?.disconnect();
+    parkObserver = undefined;
+    cancelFocus?.();
+    instance.cleanUp();
+    instance = undefined;
+    nonVirtualized = false;
+    for (const dispose of disposeList.splice(0)) dispose();
+    _containerRef.innerHTML = "";
+    if (height > 0) _containerRef.style.minHeight = `${Math.round(height)}px`;
+    if (_containerRef.isConnected && typeof IntersectionObserver !== "undefined") {
+      observeForMount(_containerRef);
+    }
+  };
 
   const ensureMounted = () => {
     if (instance || !_containerRef?.isConnected) return;
@@ -1065,12 +1151,15 @@ export function FileDiffView(props: FileDiffViewProps) {
     mountObserver = undefined;
     _containerRef.style.minHeight = "";
     createInstance(_containerRef);
+    observeForPark(_containerRef);
   };
 
   const renderDiff = (el: HTMLDivElement) => {
     _containerRef = el;
     mountObserver?.disconnect();
     mountObserver = undefined;
+    parkObserver?.disconnect();
+    parkObserver = undefined;
     if (
       props.lazyMount &&
       !props.highlightedLine &&
@@ -1080,22 +1169,19 @@ export function FileDiffView(props: FileDiffViewProps) {
     ) {
       const estimatedLines = Math.max(3, Math.min(totalLines(), 120));
       el.style.minHeight = `${estimatedLines * diffCodeMetrics(uiDisplay()).lineHeight}px`;
-      mountObserver = new IntersectionObserver(
-        (entries) => {
-          if (entries.some((entry) => entry.isIntersecting)) ensureMounted();
-        },
-        { root: props.scrollContainer ?? null, rootMargin: "900px 0px" },
-      );
-      mountObserver.observe(el);
+      observeForMount(el);
       return;
     }
     el.style.minHeight = "";
     createInstance(el);
+    observeForPark(el);
   };
 
   onCleanup(() => {
     mountObserver?.disconnect();
     mountObserver = undefined;
+    parkObserver?.disconnect();
+    parkObserver = undefined;
     cancelFocus?.();
     instance?.cleanUp();
     // Queued comment/annotation rerenders may still fire after this view unmounts.
@@ -1127,6 +1213,8 @@ export function FileDiffView(props: FileDiffViewProps) {
         if (isCollapsed) {
           mountObserver?.disconnect();
           mountObserver = undefined;
+          parkObserver?.disconnect();
+          parkObserver = undefined;
           cancelFocus?.();
           hideCandidate();
         }

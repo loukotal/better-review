@@ -1,4 +1,4 @@
-import { parsePatchFiles, SVGSpriteSheet, Virtualizer, type FileDiffMetadata } from "@pierre/diffs";
+import { SVGSpriteSheet, Virtualizer, type FileDiffMetadata } from "@pierre/diffs";
 import { WorkerPoolManager } from "@pierre/diffs/worker";
 import { replaceEqualDeep } from "@tanstack/solid-query";
 import {
@@ -16,7 +16,7 @@ import { TextInput } from "./design-system";
 import { FileDiffView } from "./diff/FileDiffView";
 import type { DiffSettings, PRComment } from "./diff/types";
 import type { SelectedSource } from "./lib/ask-ai-selection";
-import { searchDiffFiles } from "./lib/diff-search";
+import { DEFAULT_SEARCH_MATCH_LIMIT, searchDiffFiles } from "./lib/diff-search";
 import type { FindingCommentRequest } from "./lib/finding-comment";
 import {
   groupGithubDiffViewsByFile,
@@ -25,6 +25,7 @@ import {
 } from "./lib/github-comment-views";
 import type { BrowserGithubOperation } from "./lib/github-outbox";
 import type { GithubCommentView, GithubThreadView } from "./lib/github-outbox-projection";
+import { parsePatchFilesCached } from "./lib/parse-patch-cache";
 import type { SelectionBubbleAnchor } from "./lib/selection-bubble";
 import type { Annotation } from "./utils/parseReviewTokens";
 
@@ -196,7 +197,7 @@ export function DiffViewer(props: Props) {
 
   // Parse files from diff
   const parsedFiles = createMemo(() => {
-    const allFiles = props.parsedFiles ?? parsePatchFiles(props.rawDiff).flatMap((p) => p.files);
+    const allFiles = props.parsedFiles ?? parsePatchFilesCached(props.rawDiff);
     // Notify parent about files when they change
     props.onFilesLoaded?.(allFiles);
     return allFiles;
@@ -282,15 +283,24 @@ export function DiffViewer(props: Props) {
     const scrollContainer = props.scrollContainer;
     if (!scrollContainer) return 0;
 
+    const matchesByFile = new Map<
+      string,
+      Array<{ match: (typeof matches)[number]; index: number }>
+    >();
+    for (let index = 0; index < matches.length; index++) {
+      const match = matches[index]!;
+      const list = matchesByFile.get(match.fileName);
+      if (list) list.push({ match, index });
+      else matchesByFile.set(match.fileName, [{ match, index }]);
+    }
+
     const scrollBounds = scrollContainer.getBoundingClientRect();
     for (const file of files()) {
+      const fileMatches = matchesByFile.get(file.name);
+      if (!fileMatches || fileMatches.length === 0) continue;
+
       const fileElement = document.getElementById(getFileElementId(file.name));
       if (!fileElement || fileElement.getBoundingClientRect().bottom <= scrollBounds.top) continue;
-
-      const fileMatches = matches
-        .map((match, index) => ({ match, index }))
-        .filter(({ match }) => match.fileName === file.name);
-      if (fileMatches.length === 0) continue;
 
       const diffContainer = fileElement.querySelector("diffs-container");
       const visibleLine = Array.from(
@@ -301,7 +311,7 @@ export function DiffViewer(props: Props) {
         fileMatches.find(
           ({ match }) =>
             match.line === undefined || Number.isNaN(lineNumber) || match.line >= lineNumber,
-        )?.index ?? fileMatches[0].index
+        )?.index ?? fileMatches[0]!.index
       );
     }
 
@@ -389,8 +399,8 @@ export function DiffViewer(props: Props) {
             {searchMatches().length === 0
               ? "No matches"
               : selectedMatch() === -1
-                ? `${searchMatches().length} matches`
-                : `${selectedMatch() + 1} of ${searchMatches().length}`}
+                ? `${searchMatches().length}${searchMatches().length >= DEFAULT_SEARCH_MATCH_LIMIT ? "+" : ""} matches`
+                : `${selectedMatch() + 1} of ${searchMatches().length}${searchMatches().length >= DEFAULT_SEARCH_MATCH_LIMIT ? "+" : ""}`}
           </span>
           <Show when={searchMatches().length > 0}>
             <button
@@ -457,6 +467,12 @@ export function DiffViewer(props: Props) {
                 return next ? replaceEqualDeep(previous, next) : undefined;
               },
             );
+            const fileComments = createMemo<PRComment[]>((previous) =>
+              replaceEqualDeep(previous, commentsByFile().get(file.name) ?? []),
+            );
+            const fileAiAnnotations = createMemo<Annotation[]>((previous) =>
+              replaceEqualDeep(previous, aiAnnotationsByFile().get(file.name) ?? []),
+            );
             const fileSearchMatch = () =>
               activeSearchResult()?.fileName === file.name ? activeSearchMatch() : undefined;
 
@@ -492,8 +508,8 @@ export function DiffViewer(props: Props) {
                   commitScope={props.commitScope}
                   workerPool={workerPool}
                   file={file}
-                  comments={commentsByFile().get(file.name) ?? []}
-                  aiAnnotations={aiAnnotationsByFile().get(file.name) ?? []}
+                  comments={fileComments()}
+                  aiAnnotations={fileAiAnnotations()}
                   onAddComment={(draft) =>
                     props.onAddComment({
                       ...draft,
@@ -524,7 +540,7 @@ export function DiffViewer(props: Props) {
                   virtualizer={virtualizer}
                   scrollContainer={props.scrollContainer}
                   activeSearchMatch={fileSearchMatch()}
-                  lazyMount={index() >= 4}
+                  lazyMount={index() >= 2}
                   readOnly={props.readOnly}
                 />
               </div>

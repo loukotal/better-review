@@ -7,10 +7,17 @@ export interface DiffSearchMatch {
   preview: string;
 }
 
+export const DEFAULT_SEARCH_MATCH_LIMIT = 1000;
+
 /** Search parsed patch lines so results remain available when diff rows are virtualized. */
-export function searchDiffFiles(files: FileDiffMetadata[], query: string): DiffSearchMatch[] {
+export function searchDiffFiles(
+  files: FileDiffMetadata[],
+  query: string,
+  options?: { limit?: number },
+): DiffSearchMatch[] {
   const normalizedQuery = query.trim().toLowerCase();
   if (!normalizedQuery) return [];
+  const limit = options?.limit ?? DEFAULT_SEARCH_MATCH_LIMIT;
 
   const matches: DiffSearchMatch[] = [];
   const sides: Array<{
@@ -24,6 +31,7 @@ export function searchDiffFiles(files: FileDiffMetadata[], query: string): DiffS
   for (const file of files) {
     if (file.name.toLowerCase().includes(normalizedQuery)) {
       matches.push({ fileName: file.name, preview: file.name });
+      if (matches.length >= limit) return matches;
     }
 
     for (const { side, key } of sides) {
@@ -43,6 +51,7 @@ export function searchDiffFiles(files: FileDiffMetadata[], query: string): DiffS
             side,
             preview: line.trim(),
           });
+          if (matches.length >= limit) return matches;
         }
       }
     }
