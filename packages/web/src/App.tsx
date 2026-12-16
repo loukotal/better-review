@@ -63,6 +63,7 @@ import {
   githubCommentLocation,
   githubLocationInPatch,
 } from "./lib/github-comment-views";
+import type { GithubCommentView } from "./lib/github-outbox-projection";
 import { githubPrScope, githubWrites, queueGithubWrite } from "./lib/github-writes";
 import {
   resolvePrTab,
@@ -269,21 +270,40 @@ const AppContent: Component = () => {
     selectCommit,
     handleModeChange,
   } = useCommitMode({ prUrl, loadedPrUrl, diff, updatePrParams });
-  const unplacedGithubComments = createMemo(
-    () =>
-      githubView()?.comments.filter((comment) => {
-        if (comment.ref.kind !== "review-comment") return false;
-        if (reviewMode() === "commit" || diffViewMode() === "reading") return true;
-        const location = githubCommentLocation(comment, outboxOperations(), githubView()?.comments);
-        const file = files().find((file) => file.name === location?.path);
-        return (
-          !location ||
-          !file ||
-          !githubLocationInPatch(location, file) ||
-          !githubCommentOnHead(comment, location, diffRevision().headSha)
-        );
-      }) ?? [],
-  );
+  const outsideGithubComments = createMemo(() => {
+    const fileOutside = new Map<string, GithubCommentView[]>();
+    const topOutside: GithubCommentView[] = [];
+    const viewComments = githubView()?.comments ?? [];
+    const currentFiles = files();
+    const filesByName = new Map(currentFiles.map((file) => [file.name, file]));
+    const ops = outboxOperations();
+    const nonInlineMode = reviewMode() === "commit" || diffViewMode() === "reading";
+
+    for (const comment of viewComments) {
+      if (comment.ref.kind !== "review-comment") continue;
+      const location = githubCommentLocation(comment, ops, viewComments);
+      const file = location ? filesByName.get(location.path) : undefined;
+      const isInline =
+        !nonInlineMode &&
+        !!location &&
+        !!file &&
+        githubLocationInPatch(location, file) &&
+        githubCommentOnHead(comment, location, diffRevision().headSha);
+      if (isInline) continue;
+
+      if (location && file) {
+        const list = fileOutside.get(file.name);
+        if (list) list.push(comment);
+        else fileOutside.set(file.name, [comment]);
+      } else {
+        topOutside.push(comment);
+      }
+    }
+    return { fileOutside, topOutside };
+  });
+  const unplacedGithubComments = () => outsideGithubComments().topOutside;
+  const fileOutsideGithubComments = () =>
+    reviewCommentsHidden() ? undefined : outsideGithubComments().fileOutside;
 
   // Session hydration needs paths before DiffViewer mounts. Reuse the same parsed files there.
   const parsedDiffFiles = createMemo(() => {
@@ -1102,6 +1122,7 @@ const AppContent: Component = () => {
           <Show when={diff() !== null}>
             <ChatPanel
               hidden={!changesActive() || !panelVisibility().chat || focusMode()}
+              changesActive={changesActive()}
               askAboutAnnotation={askAboutAnnotation()}
               selectionScope={selectionScope()}
               interactions={interactions}
@@ -1279,6 +1300,9 @@ const AppContent: Component = () => {
                         ? []
                         : githubView()?.comments
                     }
+                    allGithubComments={reviewCommentsHidden() ? [] : githubView()?.comments}
+                    githubOutsideCommentsByFile={fileOutsideGithubComments()}
+                    onOutsideThreadSource={navigateOverviewSource}
                     githubThreads={githubView()?.threads}
                     askEditorOpen={!!askSelection()}
                     commitScope={reviewMode() === "commit"}

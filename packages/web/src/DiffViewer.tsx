@@ -18,7 +18,11 @@ import type { DiffSettings, PRComment } from "./diff/types";
 import type { SelectedSource } from "./lib/ask-ai-selection";
 import { searchDiffFiles } from "./lib/diff-search";
 import type { FindingCommentRequest } from "./lib/finding-comment";
-import { groupGithubDiffViewsByFile, type GithubDiffComment } from "./lib/github-comment-views";
+import {
+  groupGithubDiffViewsByFile,
+  type GithubDiffComment,
+  type GithubDiscussionLocation,
+} from "./lib/github-comment-views";
 import type { BrowserGithubOperation } from "./lib/github-outbox";
 import type { GithubCommentView, GithubThreadView } from "./lib/github-outbox-projection";
 import type { SelectionBubbleAnchor } from "./lib/selection-bubble";
@@ -47,6 +51,9 @@ export interface DiffCommentDraft {
 
 interface Props {
   githubComments?: GithubCommentView[];
+  allGithubComments?: GithubCommentView[];
+  githubOutsideCommentsByFile?: Map<string, GithubCommentView[]>;
+  onOutsideThreadSource?: (location: GithubDiscussionLocation) => void;
   githubThreads?: GithubThreadView[];
   githubOperations?: BrowserGithubOperation[];
   findingComment?: FindingCommentRequest | null;
@@ -444,6 +451,12 @@ export function DiffViewer(props: Props) {
                 ? undefined
                 : replaceEqualDeep(previous, githubDiffByFile().threadsByFile.get(file.name) ?? []),
             );
+            const fileGithubOutsideComments = createMemo<GithubCommentView[] | undefined>(
+              (previous) => {
+                const next = props.githubOutsideCommentsByFile?.get(file.name);
+                return next ? replaceEqualDeep(previous, next) : undefined;
+              },
+            );
             const fileSearchMatch = () =>
               activeSearchResult()?.fileName === file.name ? activeSearchMatch() : undefined;
 
@@ -462,6 +475,10 @@ export function DiffViewer(props: Props) {
                   githubOperations={props.githubOperations}
                   githubComments={fileGithubComments()}
                   githubThreads={fileGithubThreads()}
+                  githubOutsideComments={fileGithubOutsideComments()}
+                  allGithubComments={props.allGithubComments ?? props.githubComments}
+                  allGithubThreads={props.githubThreads}
+                  onOutsideThreadSource={props.onOutsideThreadSource}
                   findingComment={
                     props.findingComment?.filePath === file.name ? props.findingComment : undefined
                   }

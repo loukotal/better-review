@@ -26,7 +26,15 @@ import { ReviewActions } from "./components/ReviewActions";
 import { ReviewOrderPanel } from "./components/ReviewOrderPanel";
 import { ReviewSessionToolbar } from "./components/ReviewSessionToolbar";
 import { SelectionQuestionMessage } from "./components/SelectionQuestionMessage";
-import { Button, Checkbox, IconButton, PanelHeader, Textarea, MessageForm } from "./design-system";
+import {
+  Button,
+  Checkbox,
+  Dialog,
+  IconButton,
+  PanelHeader,
+  Textarea,
+  MessageForm,
+} from "./design-system";
 import type { DiffTheme } from "./diff/types";
 import { useStreamingChat, type ToolCall } from "./hooks/useStreamingChat";
 import { SpinnerIcon } from "./icons/spinner-icon";
@@ -79,6 +87,7 @@ marked.setOptions({
 
 interface ChatPanelProps {
   hidden?: boolean;
+  changesActive?: boolean;
   selectionScope?: string;
   interactions?: ReviewInteractions;
   onSelectionController?: (controller: SelectionChatController | null) => void;
@@ -609,6 +618,33 @@ export function ChatPanel(props: ChatPanelProps) {
     chat.abort();
   }
 
+  const [dismissedPullKey, setDismissedPullKey] = createSignal<string>();
+  const [pullError, setPullError] = createSignal<string>();
+
+  const activeSession = createMemo(() => sessions().find((item) => item.id === sessionId()));
+  const latestHeadSha = () => props.displayedHeadSha ?? currentHeadSha();
+  const staleSessionUpdate = createMemo(() => {
+    if (
+      !(props.changesActive ?? !props.hidden) ||
+      props.reviewMode === "commit" ||
+      props.initialSessionId ||
+      initializing() ||
+      creatingNewSession() ||
+      chat.isStreaming()
+    ) {
+      return null;
+    }
+    const sid = sessionId();
+    const sessionHead = activeSession()?.headSha;
+    const latestHead = latestHeadSha();
+    if (!sid || !sessionHead || !latestHead || sessionHead === latestHead) return null;
+    return {
+      key: `${sid}:${sessionHead}:${latestHead}`,
+      sessionHead,
+      latestHead,
+    };
+  });
+
   // Session management handlers
   async function handlePullLatest() {
     const sid = sessionId();
@@ -618,6 +654,7 @@ export function ChatPanel(props: ChatPanelProps) {
     const target = sessionTarget();
     setPullingLatest(true);
     setPullNotice(null);
+    setPullError(undefined);
     try {
       const result = await trpc.prReview.pullLatest.mutate({ sessionId: sid, prUrl });
       if (
@@ -629,15 +666,15 @@ export function ChatPanel(props: ChatPanelProps) {
       )
         return;
       hydrateOrderScope(result);
+      setSessions((items) =>
+        items.map((item) => (item.id === sid ? { ...item, headSha: result.headSha } : item)),
+      );
       if (!result.changed) {
         setPullNotice(
           `Up to date at ${result.headSha.slice(0, 7)}. Run Review or Adversarial again to recheck this revision.`,
         );
         return;
       }
-      setSessions((items) =>
-        items.map((item) => (item.id === sid ? { ...item, headSha: result.headSha } : item)),
-      );
       // The page diff and older transcript annotations can still reference the old revision.
       setNavigationRevision(null);
       setPullNotice(
@@ -649,8 +686,11 @@ export function ChatPanel(props: ChatPanelProps) {
         target === sessionTarget() &&
         sessionId() === sid &&
         props.prUrl === prUrl
-      )
-        setPullNotice(error instanceof Error ? error.message : "Could not pull latest changes");
+      ) {
+        const message = error instanceof Error ? error.message : "Could not pull latest changes";
+        setPullNotice(message);
+        setPullError(message);
+      }
     } finally {
       if (version === sessionInitializationVersion && target === sessionTarget())
         setPullingLatest(false);
@@ -1310,418 +1350,467 @@ export function ChatPanel(props: ChatPanelProps) {
   }
 
   return (
-    <div
-      id="chat-panel"
-      class="chat-panel border-r border-border flex flex-col bg-bg-surface relative"
-      style={{
-        "--chat-panel-width": `${width()}px`,
-        display: props.hidden ? "none" : undefined,
-      }}
-    >
-      {/* Resize handle */}
+    <>
       <div
-        class="absolute top-0 right-0 w-1 h-full cursor-col-resize hover:bg-accent/50 transition-colors z-10"
-        classList={{ "bg-accent": isResizing() }}
-        onMouseDown={handleMouseDown}
-      />
+        id="chat-panel"
+        class="chat-panel border-r border-border flex flex-col bg-bg-surface relative"
+        style={{
+          "--chat-panel-width": `${width()}px`,
+          display: props.hidden ? "none" : undefined,
+        }}
+      >
+        {/* Resize handle */}
+        <div
+          class="absolute top-0 right-0 w-1 h-full cursor-col-resize hover:bg-accent/50 transition-colors z-10"
+          classList={{ "bg-accent": isResizing() }}
+          onMouseDown={handleMouseDown}
+        />
 
-      <PanelHeader
-        title="Review assistant"
-        actions={
-          <>
+        <PanelHeader
+          title="Review assistant"
+          actions={
+            <>
+              <Show when={sessionId()}>
+                <ReviewActions
+                  disabled={reviewActionsDisabled()}
+                  canPull={props.reviewMode !== "commit"}
+                  onReview={startReview}
+                  onOrderFiles={orderFiles}
+                  onSummarize={() =>
+                    void submitMessage(
+                      buildReviewPrompt("Summarize the changes in this PR.", useSte100()),
+                    )
+                  }
+                  onSecurity={() =>
+                    void submitMessage(
+                      buildReviewPrompt(
+                        "Are there any security concerns in these changes?",
+                        useSte100(),
+                      ),
+                    )
+                  }
+                  onPull={() => void handlePullLatest()}
+                  onCompact={() => void chat.compact()}
+                  onCopy={() => void handleCopyFeedback()}
+                  canCopy={chat.messages().some((message) => message.role === "assistant")}
+                />
+              </Show>
+              <Show when={chat.isStreaming()}>
+                <Button onClick={handleAbort} variant="danger" size="sm">
+                  Stop
+                </Button>
+              </Show>
+              <IconButton
+                label="Assistant settings"
+                aria-expanded={assistantSettingsOpen()}
+                aria-controls="assistant-settings"
+                onClick={() => setAssistantSettingsOpen(!assistantSettingsOpen())}
+              >
+                ···
+              </IconButton>
+            </>
+          }
+        />
+        <Show when={sessionId()}>
+          <div class="border-b border-border px-3 py-1.5">
+            <ReviewSessionToolbar
+              sessions={sessions()}
+              activeSessionId={sessionId()}
+              currentHeadSha={props.displayedHeadSha ?? currentHeadSha() ?? undefined}
+              disabled={reviewActionsDisabled()}
+              creating={creatingNewSession()}
+              onSelect={handleSessionSwitch}
+              onHide={handleHideSession}
+              onNew={() => void handleNewSession()}
+              onReview={startReview}
+              onOrderFiles={orderFiles}
+              onAdversarial={() => void startAdversarialReview()}
+            />
+            <p
+              role="status"
+              aria-live="polite"
+              class="text-xs text-text-muted"
+              classList={{
+                "mt-2":
+                  pullingLatest() || !!pullNotice() || chat.compacting() || creatingNewSession(),
+              }}
+            >
+              {pullingLatest()
+                ? "Checking the PR and preparing the latest checkout…"
+                : creatingNewSession()
+                  ? "Creating session…"
+                  : chat.compacting()
+                    ? "Compacting context…"
+                    : feedbackCopied()
+                      ? "Feedback copied."
+                      : pullNotice()}
+            </p>
+          </div>
+        </Show>
+        <div hidden={!assistantSettingsOpen()}>
+          <div id="assistant-settings" class="border-b border-border bg-bg px-3 py-3 space-y-3">
             <Show when={sessionId()}>
-              <ReviewActions
-                disabled={reviewActionsDisabled()}
-                canPull={props.reviewMode !== "commit"}
-                onReview={startReview}
-                onOrderFiles={orderFiles}
-                onSummarize={() =>
-                  void submitMessage(
-                    buildReviewPrompt("Summarize the changes in this PR.", useSte100()),
-                  )
-                }
-                onSecurity={() =>
-                  void submitMessage(
-                    buildReviewPrompt(
-                      "Are there any security concerns in these changes?",
-                      useSte100(),
-                    ),
-                  )
-                }
-                onPull={() => void handlePullLatest()}
-                onCompact={() => void chat.compact()}
-                onCopy={() => void handleCopyFeedback()}
-                canCopy={chat.messages().some((message) => message.role === "assistant")}
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <span class="text-xs text-text-muted">Model</span>{" "}
+                <ModelSelector
+                  align="left"
+                  disabled={chat.isStreaming() || initializing() || creatingNewSession()}
+                  class="shrink-0"
+                  onStateChange={(state) => {
+                    batch(() => {
+                      setSelectedModel(state.model ? modelIntent(state.model) : null);
+                      setModelError(state.error);
+                      setModelReady(state.ready);
+                    });
+                  }}
+                />
+              </div>
+              <Checkbox
+                label="Simplified technical English (STE100)"
+                checked={useSte100()}
+                onChange={toggleSte100}
+                disabled={chat.isStreaming() || initializing() || creatingNewSession()}
               />
             </Show>
-            <Show when={chat.isStreaming()}>
-              <Button onClick={handleAbort} variant="danger" size="sm">
-                Stop
+            <Show when={!sessionId()}>
+              <p class="text-xs text-text-muted">
+                Session settings are available after the PR loads.
+              </p>
+            </Show>
+          </div>
+        </div>
+
+        <Show when={sessionId() && !modelReady()}>
+          <div role={modelError() ? "alert" : "status"} class="px-3 py-2 text-xs text-text-muted">
+            {modelError() ?? "Loading review model. New prompts are blocked until it is ready."}
+            <Show when={modelError()}>
+              <Button
+                type="button"
+                size="xs"
+                variant="secondary"
+                onClick={() => setAssistantSettingsOpen(true)}
+              >
+                Open model settings
               </Button>
             </Show>
-            <IconButton
-              label="Assistant settings"
-              aria-expanded={assistantSettingsOpen()}
-              aria-controls="assistant-settings"
-              onClick={() => setAssistantSettingsOpen(!assistantSettingsOpen())}
-            >
-              ···
-            </IconButton>
-          </>
-        }
-      />
-      <Show when={sessionId()}>
-        <div class="border-b border-border px-3 py-1.5">
-          <ReviewSessionToolbar
-            sessions={sessions()}
-            activeSessionId={sessionId()}
-            currentHeadSha={props.displayedHeadSha ?? currentHeadSha() ?? undefined}
-            disabled={reviewActionsDisabled()}
-            creating={creatingNewSession()}
-            onSelect={handleSessionSwitch}
-            onHide={handleHideSession}
-            onNew={() => void handleNewSession()}
-            onReview={startReview}
-            onOrderFiles={orderFiles}
-            onAdversarial={() => void startAdversarialReview()}
-          />
-          <p
-            role="status"
-            aria-live="polite"
-            class="text-xs text-text-muted"
-            classList={{
-              "mt-2":
-                pullingLatest() || !!pullNotice() || chat.compacting() || creatingNewSession(),
-            }}
-          >
-            {pullingLatest()
-              ? "Checking the PR and preparing the latest checkout…"
-              : creatingNewSession()
-                ? "Creating session…"
-                : chat.compacting()
-                  ? "Compacting context…"
-                  : feedbackCopied()
-                    ? "Feedback copied."
-                    : pullNotice()}
-          </p>
-        </div>
-      </Show>
-      <div hidden={!assistantSettingsOpen()}>
-        <div id="assistant-settings" class="border-b border-border bg-bg px-3 py-3 space-y-3">
-          <Show when={sessionId()}>
-            <div class="flex flex-wrap items-center justify-between gap-2">
-              <span class="text-xs text-text-muted">Model</span>{" "}
-              <ModelSelector
-                align="left"
-                disabled={chat.isStreaming() || initializing() || creatingNewSession()}
-                class="shrink-0"
-                onStateChange={(state) => {
-                  batch(() => {
-                    setSelectedModel(state.model ? modelIntent(state.model) : null);
-                    setModelError(state.error);
-                    setModelReady(state.ready);
-                  });
-                }}
-              />
-            </div>
-            <Checkbox
-              label="Simplified technical English (STE100)"
-              checked={useSte100()}
-              onChange={toggleSte100}
-              disabled={chat.isStreaming() || initializing() || creatingNewSession()}
-            />
-          </Show>
-          <Show when={!sessionId()}>
-            <p class="text-xs text-text-muted">
-              Session settings are available after the PR loads.
-            </p>
-          </Show>
-        </div>
-      </div>
-
-      <Show when={sessionId() && !modelReady()}>
-        <div role={modelError() ? "alert" : "status"} class="px-3 py-2 text-xs text-text-muted">
-          {modelError() ?? "Loading review model. New prompts are blocked until it is ready."}
-          <Show when={modelError()}>
-            <Button
-              type="button"
-              size="xs"
-              variant="secondary"
-              onClick={() => setAssistantSettingsOpen(true)}
-            >
-              Open model settings
-            </Button>
-          </Show>
-        </div>
-      </Show>
-
-      {/* Messages */}
-      <div
-        ref={(el) => {
-          _messagesContainer = el;
-        }}
-        class="flex-1 overflow-y-auto px-4 py-3 space-y-5"
-      >
-        <Show when={!props.prUrl}>
-          <div class="text-center py-8">
-            <div class="text-text-faint text-sm">Load a PR to start chatting</div>
           </div>
         </Show>
 
-        <Show when={props.prUrl && !initializing() && !sessionId() && sessionError()}>
-          <div class="text-center py-8">
-            <div class="text-error text-sm mb-2">{sessionError()}</div>
-            <button
-              type="button"
-              onClick={initSession}
-              class="text-sm text-accent hover:text-accent-bright"
-            >
-              Retry
+        {/* Messages */}
+        <div
+          ref={(el) => {
+            _messagesContainer = el;
+          }}
+          class="flex-1 overflow-y-auto px-4 py-3 space-y-5"
+        >
+          <Show when={!props.prUrl}>
+            <div class="text-center py-8">
+              <div class="text-text-faint text-sm">Load a PR to start chatting</div>
+            </div>
+          </Show>
+
+          <Show when={props.prUrl && !initializing() && !sessionId() && sessionError()}>
+            <div class="text-center py-8">
+              <div class="text-error text-sm mb-2">{sessionError()}</div>
+              <button
+                type="button"
+                onClick={initSession}
+                class="text-sm text-accent hover:text-accent-bright"
+              >
+                Retry
+              </button>
+            </div>
+          </Show>
+
+          <Show
+            when={
+              props.prUrl &&
+              (initializing() ||
+                creatingNewSession() ||
+                (sessionId() && chat.messages().length === 0 && !chat.isStreaming()))
+            }
+          >
+            <div class="text-center py-4">
+              <Show
+                when={!initializing() && !creatingNewSession()}
+                fallback={
+                  <div class="flex items-center justify-center gap-2 text-text-faint text-sm mb-3">
+                    <SpinnerIcon size={14} class="animate-spin" />
+                    <span>
+                      {creatingNewSession() ? "Creating session..." : "Initializing session..."}
+                    </span>
+                  </div>
+                }
+              >
+                <div class="text-text-faint text-sm mb-3">
+                  Choose an action from Actions, or ask about the PR below.
+                </div>
+              </Show>
+            </div>
+          </Show>
+
+          <For each={transcript()}>
+            {(group) => (
+              <Show
+                when={group.role === "user"}
+                fallback={
+                  <ChatMessage role="assistant">
+                    <Show when={!isLiveGroup(group.id)}>
+                      <Activity tools={group.messages.flatMap((message) => message.toolCalls)} />
+                      <Show when={group.messages.some((message) => message.reasoning?.trim())}>
+                        <ReasoningBlock
+                          content={group.messages
+                            .map((message) => message.reasoning)
+                            .filter(Boolean)
+                            .join("\n\n")}
+                        />
+                      </Show>
+                    </Show>
+                    <For each={group.messages.filter((message) => message.content.trim())}>
+                      {(message) => (
+                        <div class="text-sm text-text wrap-break-word leading-relaxed">
+                          <MessageContent
+                            role="assistant"
+                            content={message.content}
+                            revision={message.revision}
+                          />
+                        </div>
+                      )}
+                    </For>
+                  </ChatMessage>
+                }
+              >
+                <ChatMessage role="user">
+                  <Show
+                    when={reviewRequestLabel(group.messages[0]!.content)}
+                    fallback={
+                      <SelectionQuestionMessage
+                        content={group.messages[0]!.content}
+                        onNavigate={navigateSelectionSource}
+                      />
+                    }
+                  >
+                    {(label) => (
+                      <details>
+                        <summary class="cursor-pointer text-sm font-medium text-text">
+                          {label()}
+                        </summary>
+                        <p class="mt-3 whitespace-pre-wrap wrap-break-word text-xs text-text-muted leading-relaxed">
+                          {group.messages[0]!.content}
+                        </p>
+                      </details>
+                    )}
+                  </Show>
+                </ChatMessage>
+              </Show>
+            )}
+          </For>
+
+          <Show
+            when={
+              chat.isStreaming() ||
+              chat.streamingContent() ||
+              chat.streamingReasoning() ||
+              chat.activeTools().length > 0
+            }
+          >
+            <ChatMessage role="assistant" live>
+              <Show when={chat.isStreaming()}>
+                <div class="flex items-center gap-2 text-xs text-text-muted" role="status">
+                  <span class="size-1.5 rounded-full bg-accent" />
+                  {chat.streamingContent()
+                    ? "Writing review"
+                    : chat
+                          .activeTools()
+                          .some((t) => t.status === "running" || t.status === "pending")
+                      ? "Reviewing changes"
+                      : "Thinking"}
+                </div>
+              </Show>
+              <Activity
+                tools={chat.isStreaming() ? liveActivity().tools : chat.activeTools()}
+                live={chat.isStreaming()}
+              />
+              <Show
+                when={chat.isStreaming() ? liveActivity().reasoning : chat.streamingReasoning()}
+              >
+                <ReasoningBlock
+                  content={
+                    chat.isStreaming() ? liveActivity().reasoning : chat.streamingReasoning()
+                  }
+                  streaming={chat.isStreaming()}
+                />
+              </Show>
+              <Show when={chat.streamingContent()}>
+                <div class="text-sm text-text wrap-break-word leading-relaxed">
+                  <MessageContent
+                    role="assistant"
+                    content={chat.streamingContent()}
+                    revision={chat.streamingRevision()}
+                    streaming
+                  />
+                </div>
+              </Show>
+            </ChatMessage>
+          </Show>
+        </div>
+
+        {/* Error and retry display */}
+        <Show when={linkNotice()}>
+          <div role="status" class="border-t border-warning/40 p-2 text-xs text-warning">
+            {linkNotice()}{" "}
+            <button type="button" onClick={() => setLinkNotice(null)}>
+              Dismiss
             </button>
           </div>
         </Show>
-
-        <Show
-          when={
-            props.prUrl &&
-            (initializing() ||
-              creatingNewSession() ||
-              (sessionId() && chat.messages().length === 0 && !chat.isStreaming()))
-          }
-        >
-          <div class="text-center py-4">
-            <Show
-              when={!initializing() && !creatingNewSession()}
-              fallback={
-                <div class="flex items-center justify-center gap-2 text-text-faint text-sm mb-3">
-                  <SpinnerIcon size={14} class="animate-spin" />
-                  <span>
-                    {creatingNewSession() ? "Creating session..." : "Initializing session..."}
-                  </span>
-                </div>
-              }
-            >
-              <div class="text-text-faint text-sm mb-3">
-                Choose an action from Actions, or ask about the PR below.
-              </div>
+        <Show when={displayError() || chat.retryableMessage()}>
+          <div class="flex items-center justify-between gap-3 border-t border-error/20 bg-error/10 px-3 py-2">
+            <div class="text-error text-sm">{displayError() ?? "The last prompt failed."}</div>
+            <Show when={chat.retryableMessage() && !chat.isStreaming()}>
+              <Button
+                type="button"
+                variant="secondary"
+                size="xs"
+                disabled={!modelReady()}
+                onClick={() => {
+                  if (modelReady()) void chat.retry();
+                }}
+              >
+                Retry
+              </Button>
             </Show>
           </div>
         </Show>
 
-        <For each={transcript()}>
-          {(group) => (
-            <Show
-              when={group.role === "user"}
-              fallback={
-                <ChatMessage role="assistant">
-                  <Show when={!isLiveGroup(group.id)}>
-                    <Activity tools={group.messages.flatMap((message) => message.toolCalls)} />
-                    <Show when={group.messages.some((message) => message.reasoning?.trim())}>
-                      <ReasoningBlock
-                        content={group.messages
-                          .map((message) => message.reasoning)
-                          .filter(Boolean)
-                          .join("\n\n")}
-                      />
-                    </Show>
-                  </Show>
-                  <For each={group.messages.filter((message) => message.content.trim())}>
-                    {(message) => (
-                      <div class="text-sm text-text wrap-break-word leading-relaxed">
-                        <MessageContent
-                          role="assistant"
-                          content={message.content}
-                          revision={message.revision}
-                        />
-                      </div>
-                    )}
-                  </For>
-                </ChatMessage>
-              }
-            >
-              <ChatMessage role="user">
-                <Show
-                  when={reviewRequestLabel(group.messages[0]!.content)}
-                  fallback={
-                    <SelectionQuestionMessage
-                      content={group.messages[0]!.content}
-                      onNavigate={navigateSelectionSource}
-                    />
+        {/* Input */}
+        <div class="border-t border-border p-2">
+          <MessageForm onSubmit={sendMessage}>
+            <div class="flex flex-col gap-2">
+              <Textarea
+                ref={(element) => {
+                  inputRef = element;
+                }}
+                value={input()}
+                onInput={(e) => setInput(e.currentTarget.value)}
+                onKeyDown={(e) => {
+                  if (
+                    e.key === "Enter" &&
+                    !e.shiftKey &&
+                    !e.metaKey &&
+                    !e.ctrlKey &&
+                    !e.altKey &&
+                    !e.isComposing &&
+                    e.keyCode !== 229 &&
+                    !e.repeat
+                  ) {
+                    e.preventDefault();
+                    const form = e.currentTarget.form;
+                    const button = form?.querySelector<HTMLButtonElement>('button[type="submit"]');
+                    if (form && button && !button.disabled) form.requestSubmit(button);
                   }
-                >
-                  {(label) => (
-                    <details>
-                      <summary class="cursor-pointer text-sm font-medium text-text">
-                        {label()}
-                      </summary>
-                      <p class="mt-3 whitespace-pre-wrap wrap-break-word text-xs text-text-muted leading-relaxed">
-                        {group.messages[0]!.content}
-                      </p>
-                    </details>
-                  )}
-                </Show>
-              </ChatMessage>
-            </Show>
-          )}
-        </For>
-
-        <Show
-          when={
-            chat.isStreaming() ||
-            chat.streamingContent() ||
-            chat.streamingReasoning() ||
-            chat.activeTools().length > 0
-          }
-        >
-          <ChatMessage role="assistant" live>
-            <Show when={chat.isStreaming()}>
-              <div class="flex items-center gap-2 text-xs text-text-muted" role="status">
-                <span class="size-1.5 rounded-full bg-accent" />
-                {chat.streamingContent()
-                  ? "Writing review"
-                  : chat.activeTools().some((t) => t.status === "running" || t.status === "pending")
-                    ? "Reviewing changes"
-                    : "Thinking"}
-              </div>
-            </Show>
-            <Activity
-              tools={chat.isStreaming() ? liveActivity().tools : chat.activeTools()}
-              live={chat.isStreaming()}
-            />
-            <Show when={chat.isStreaming() ? liveActivity().reasoning : chat.streamingReasoning()}>
-              <ReasoningBlock
-                content={chat.isStreaming() ? liveActivity().reasoning : chat.streamingReasoning()}
-                streaming={chat.isStreaming()}
-              />
-            </Show>
-            <Show when={chat.streamingContent()}>
-              <div class="text-sm text-text wrap-break-word leading-relaxed">
-                <MessageContent
-                  role="assistant"
-                  content={chat.streamingContent()}
-                  revision={chat.streamingRevision()}
-                  streaming
-                />
-              </div>
-            </Show>
-          </ChatMessage>
-        </Show>
-      </div>
-
-      {/* Error and retry display */}
-      <Show when={linkNotice()}>
-        <div role="status" class="border-t border-warning/40 p-2 text-xs text-warning">
-          {linkNotice()}{" "}
-          <button type="button" onClick={() => setLinkNotice(null)}>
-            Dismiss
-          </button>
-        </div>
-      </Show>
-      <Show when={displayError() || chat.retryableMessage()}>
-        <div class="flex items-center justify-between gap-3 border-t border-error/20 bg-error/10 px-3 py-2">
-          <div class="text-error text-sm">{displayError() ?? "The last prompt failed."}</div>
-          <Show when={chat.retryableMessage() && !chat.isStreaming()}>
-            <Button
-              type="button"
-              variant="secondary"
-              size="xs"
-              disabled={!modelReady()}
-              onClick={() => {
-                if (modelReady()) void chat.retry();
-              }}
-            >
-              Retry
-            </Button>
-          </Show>
-        </div>
-      </Show>
-
-      {/* Input */}
-      <div class="border-t border-border p-2">
-        <MessageForm onSubmit={sendMessage}>
-          <div class="flex flex-col gap-2">
-            <Textarea
-              ref={(element) => {
-                inputRef = element;
-              }}
-              value={input()}
-              onInput={(e) => setInput(e.currentTarget.value)}
-              onKeyDown={(e) => {
-                if (
-                  e.key === "Enter" &&
-                  !e.shiftKey &&
-                  !e.metaKey &&
-                  !e.ctrlKey &&
-                  !e.altKey &&
-                  !e.isComposing &&
-                  e.keyCode !== 229 &&
-                  !e.repeat
-                ) {
-                  e.preventDefault();
-                  const form = e.currentTarget.form;
-                  const button = form?.querySelector<HTMLButtonElement>('button[type="submit"]');
-                  if (form && button && !button.disabled) form.requestSubmit(button);
+                }}
+                placeholder={
+                  sessionId()
+                    ? creatingNewSession()
+                      ? "Creating session..."
+                      : "Ask about this PR..."
+                    : props.prUrl
+                      ? initializing()
+                        ? "Initializing..."
+                        : sessionError()
+                          ? "Session failed - retry above"
+                          : "Connecting..."
+                      : "Load a PR first"
                 }
-              }}
-              placeholder={
-                sessionId()
-                  ? creatingNewSession()
-                    ? "Creating session..."
-                    : "Ask about this PR..."
-                  : props.prUrl
-                    ? initializing()
-                      ? "Initializing..."
-                      : sessionError()
-                        ? "Session failed - retry above"
-                        : "Connecting..."
-                    : "Load a PR first"
-              }
-              disabled={
-                !modelReady() ||
-                !sessionId() ||
-                chat.isStreaming() ||
-                creatingNewSession() ||
-                sendingSelection()
-              }
-              aria-label="Message review assistant"
-              class="w-full resize-none"
-              rows={2}
-            />
-            <div class="flex justify-between items-center">
-              <div class="flex items-center gap-2">
-                {/* Connection status */}
-                <div class="flex items-center gap-1">
-                  <div
-                    class="w-2 h-2 rounded-full"
-                    classList={{
-                      "bg-success": chat.connectionStatus() === "connected",
-                      "bg-warning":
-                        chat.connectionStatus() === "degraded" ||
-                        chat.connectionStatus() === "reconnecting",
-                      "bg-accent": chat.connectionStatus() === "connecting",
-                      "bg-text-faint": !sessionId(),
-                    }}
-                  />
-                </div>
-              </div>
-              <button
-                type="submit"
                 disabled={
-                  !sessionId() ||
                   !modelReady() ||
+                  !sessionId() ||
                   chat.isStreaming() ||
                   creatingNewSession() ||
-                  sendingSelection() ||
-                  !input().trim()
+                  sendingSelection()
                 }
-                class="px-3 py-1 bg-primary text-primary-text text-sm font-medium hover:bg-primary-hover disabled:opacity-30 disabled:cursor-not-allowed"
-              >
-                {chat.isStreaming() ? "..." : "Send"}
-              </button>
+                aria-label="Message review assistant"
+                class="w-full resize-none"
+                rows={2}
+              />
+              <div class="flex justify-between items-center">
+                <div class="flex items-center gap-2">
+                  {/* Connection status */}
+                  <div class="flex items-center gap-1">
+                    <div
+                      class="w-2 h-2 rounded-full"
+                      classList={{
+                        "bg-success": chat.connectionStatus() === "connected",
+                        "bg-warning":
+                          chat.connectionStatus() === "degraded" ||
+                          chat.connectionStatus() === "reconnecting",
+                        "bg-accent": chat.connectionStatus() === "connecting",
+                        "bg-text-faint": !sessionId(),
+                      }}
+                    />
+                  </div>
+                </div>
+                <button
+                  type="submit"
+                  disabled={
+                    !sessionId() ||
+                    !modelReady() ||
+                    chat.isStreaming() ||
+                    creatingNewSession() ||
+                    sendingSelection() ||
+                    !input().trim()
+                  }
+                  class="px-3 py-1 bg-primary text-primary-text text-sm font-medium hover:bg-primary-hover disabled:opacity-30 disabled:cursor-not-allowed"
+                >
+                  {chat.isStreaming() ? "..." : "Send"}
+                </button>
+              </div>
             </div>
-          </div>
-        </MessageForm>
+          </MessageForm>
+        </div>
       </div>
-    </div>
+      <Dialog
+        open={!!staleSessionUpdate() && staleSessionUpdate()!.key !== dismissedPullKey()}
+        onClose={() => {
+          if (pullingLatest()) return;
+          const current = staleSessionUpdate();
+          if (current) setDismissedPullKey(current.key);
+        }}
+        title="Pull updates and continue"
+      >
+        <p class="text-sm text-text-muted">
+          The PR diff changed from{" "}
+          <code class="font-mono text-text">{staleSessionUpdate()?.sessionHead.slice(0, 7)}</code>{" "}
+          to <code class="font-mono text-text">{staleSessionUpdate()?.latestHead.slice(0, 7)}</code>
+          . Pull the latest updates into this review session so the assistant and review order match
+          the updated diff.
+        </p>
+        <Show when={pullError()}>
+          <p role="alert" class="mt-3 text-sm text-warning">
+            {pullError()}
+          </p>
+        </Show>
+        <div class="mt-4 flex justify-end gap-2">
+          <Button
+            variant="ghost"
+            disabled={pullingLatest()}
+            onClick={() => {
+              const current = staleSessionUpdate();
+              if (current) setDismissedPullKey(current.key);
+            }}
+          >
+            Not now
+          </Button>
+          <Button
+            variant="primary"
+            disabled={pullingLatest() || reviewActionsDisabled()}
+            onClick={() => void handlePullLatest()}
+          >
+            {pullingLatest() ? "Pulling updates…" : "Pull updates and continue"}
+          </Button>
+        </div>
+      </Dialog>
+    </>
   );
 }

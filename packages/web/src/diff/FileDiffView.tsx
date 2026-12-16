@@ -24,6 +24,7 @@ import {
   renderGithubCommentCard,
   createGithubCommentUiState,
 } from "../components/GithubCommentCard";
+import { GithubOutsideThreads } from "../components/GithubOutsideThreads";
 import { SelectionBubble } from "../components/SelectionBubble";
 import type { DiffCommentDraft } from "../DiffViewer";
 import { CheckIcon } from "../icons/check-icon";
@@ -33,6 +34,7 @@ import { extractLines, extractTextSelection, type SelectedSource } from "../lib/
 import type { FindingCommentRequest } from "../lib/finding-comment";
 import {
   type GithubDiffComment,
+  type GithubDiscussionLocation,
   githubLocationInPatch,
   githubThreadForComment,
 } from "../lib/github-comment-views";
@@ -79,6 +81,10 @@ const GENERATED_FILE_PATTERNS = [
 interface FileDiffViewProps {
   githubComments?: GithubDiffComment[];
   githubThreads?: GithubThreadView[];
+  githubOutsideComments?: GithubCommentView[];
+  allGithubComments?: GithubCommentView[];
+  allGithubThreads?: GithubThreadView[];
+  onOutsideThreadSource?: (location: GithubDiscussionLocation) => void;
   githubOperations?: BrowserGithubOperation[];
   findingComment?: FindingCommentRequest | null;
   commentHeadSha?: string | null;
@@ -1235,6 +1241,19 @@ export function FileDiffView(props: FileDiffViewProps) {
         )}
       </Show>
       <Show when={!collapsed()}>
+        <Show
+          when={props.githubOutsideComments?.length && props.prUrl && props.onOutsideThreadSource}
+        >
+          <GithubOutsideThreads
+            variant="file"
+            comments={props.githubOutsideComments!}
+            allComments={props.allGithubComments ?? props.githubOutsideComments!}
+            threads={props.allGithubThreads ?? props.githubThreads ?? []}
+            operations={props.githubOperations ?? []}
+            scope={githubPrScope(props.prUrl!)}
+            onSource={props.onOutsideThreadSource!}
+          />
+        </Show>
         <div
           onMouseUp={captureText}
           onKeyUp={captureText}

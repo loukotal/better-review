@@ -181,3 +181,24 @@ test("applySafeMarkdownRenderer escapes link text for standalone renderers", () 
   assert.doesNotMatch(html, /<img/);
   assert.match(html, /<a href="https:\/\/x"[^>]*><strong>ok<\/strong><\/a>/);
 });
+
+test("renders safe inline sub/sup/br tags and strips html comments", () => {
+  const html = parseMarkdown(
+    "**<sub><sub>![P1 Badge](https://img.shields.io/badge/P1-orange?style=flat)</sub></sub>  Keep MFA**\n\nLine 1<br>Line 2\n\n<!-- codex-code-review-finding:v1 -->",
+  );
+
+  assert.match(html, /<strong><sub><sub><img[^>]+class="markdown-badge /);
+  assert.match(html, /<\/sub><\/sub>/);
+  assert.match(html, /Line 1<br \/>Line 2/);
+  assert.doesNotMatch(html, /codex-code-review-finding/);
+  assert.doesNotMatch(html, /&lt;sub&gt;/);
+});
+
+test("escapes inline tags that carry attributes", () => {
+  const html = parseMarkdown('<sub onclick="alert(1)">bad</sub><sup style="color:red">x</sup>');
+
+  assert.doesNotMatch(html, /<sub\b/i);
+  assert.doesNotMatch(html, /<sup\b/i);
+  assert.match(html, /&lt;sub onclick="alert\(1\)"&gt;/);
+  assert.match(html, /&lt;sup style="color:red"&gt;/);
+});

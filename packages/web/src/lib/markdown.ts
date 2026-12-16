@@ -17,6 +17,10 @@ const GITHUBUSERCONTENT_URL = /githubusercontent\.com\//;
 const IMAGE_EXTENSIONS = /\.(png|jpg|jpeg|gif|webp|svg|bmp|ico)(\?|$)/i;
 // Known video extensions
 const VIDEO_EXTENSIONS = /\.(mp4|webm|mov|avi|mkv|m4v|ogv)(\?|$)/i;
+const BADGE_IMAGE_URL = /^https?:\/\/(?:img\.shields\.io|badgen\.net|badge\.fury\.io)\//i;
+const SAFE_INLINE_HTML_TAG = /^<\/?(?:sub|sup|small|del|s|ins|u)>$/i;
+const SAFE_BR_TAG = /^<br\s*\/?>$/i;
+const HTML_COMMENT = /^<!--(?:(?!-->)[\s\S])*-->$/;
 
 // Convert GitHub asset URL to use our proxy (to bypass CORS/ORB)
 function proxyGitHubAssetUrl(url: string): string {
@@ -179,6 +183,10 @@ function renderSafeImage({ href, title, text }: Tokens.Image): string {
     return `<a href="${escapedSrcUrl}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-2 px-3 py-2 text-sm text-accent hover:underline bg-bg-elevated border border-border rounded my-2">View attachment</a>`;
   }
 
+  if (BADGE_IMAGE_URL.test(safeHref)) {
+    return `<img src="${escapedSrcUrl}" alt="${escapedText}"${titleAttr} class="markdown-badge inline-block align-middle max-h-5 rounded-xs" loading="lazy" />`;
+  }
+
   return `<img src="${escapedSrcUrl}" alt="${escapedText}"${titleAttr} class="${baseClasses}" loading="lazy" />`;
 }
 
@@ -198,6 +206,10 @@ function renderSafeLink(this: Renderer, { href, title, text, tokens }: Tokens.Li
 }
 
 function renderSafeHtml(token: Tokens.HTML | Tokens.Tag): string {
+  const trimmed = token.text.trim();
+  if (HTML_COMMENT.test(trimmed)) return "";
+  if (SAFE_BR_TAG.test(trimmed)) return "<br />";
+  if (SAFE_INLINE_HTML_TAG.test(trimmed)) return trimmed.toLowerCase();
   return escapeHtmlText(token.text);
 }
 
