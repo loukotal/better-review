@@ -26,15 +26,7 @@ import { ReviewActions } from "./components/ReviewActions";
 import { ReviewOrderPanel } from "./components/ReviewOrderPanel";
 import { ReviewSessionToolbar } from "./components/ReviewSessionToolbar";
 import { SelectionQuestionMessage } from "./components/SelectionQuestionMessage";
-import {
-  Button,
-  Checkbox,
-  Dialog,
-  IconButton,
-  PanelHeader,
-  Textarea,
-  MessageForm,
-} from "./design-system";
+import { Button, Checkbox, IconButton, PanelHeader, Textarea, MessageForm } from "./design-system";
 import type { DiffTheme } from "./diff/types";
 import { useStreamingChat, type ToolCall } from "./hooks/useStreamingChat";
 import { SpinnerIcon } from "./icons/spinner-icon";
@@ -1770,47 +1762,76 @@ export function ChatPanel(props: ChatPanelProps) {
           </MessageForm>
         </div>
       </div>
-      <Dialog
-        open={!!staleSessionUpdate() && staleSessionUpdate()!.key !== dismissedPullKey()}
-        onClose={() => {
-          if (pullingLatest()) return;
-          const current = staleSessionUpdate();
-          if (current) setDismissedPullKey(current.key);
-        }}
-        title="Pull updates and continue"
+      <Show
+        when={
+          staleSessionUpdate() && staleSessionUpdate()!.key !== dismissedPullKey()
+            ? staleSessionUpdate()
+            : null
+        }
       >
-        <p class="text-sm text-text-muted">
-          The PR diff changed from{" "}
-          <code class="font-mono text-text">{staleSessionUpdate()?.sessionHead.slice(0, 7)}</code>{" "}
-          to <code class="font-mono text-text">{staleSessionUpdate()?.latestHead.slice(0, 7)}</code>
-          . Pull the latest updates into this review session so the assistant and review order match
-          the updated diff.
-        </p>
-        <Show when={pullError()}>
-          <p role="alert" class="mt-3 text-sm text-warning">
-            {pullError()}
-          </p>
-        </Show>
-        <div class="mt-4 flex justify-end gap-2">
-          <Button
-            variant="ghost"
-            disabled={pullingLatest()}
-            onClick={() => {
-              const current = staleSessionUpdate();
-              if (current) setDismissedPullKey(current.key);
-            }}
+        {(update) => (
+          <div
+            data-session-pull-prompt
+            role="region"
+            aria-label="Pull updates and continue"
+            class="fixed right-4 bottom-4 z-30 w-[min(24rem,calc(100vw-2rem))] rounded-lg border border-border bg-bg-surface p-3.5 shadow-lg"
           >
-            Not now
-          </Button>
-          <Button
-            variant="primary"
-            disabled={pullingLatest() || reviewActionsDisabled()}
-            onClick={() => void handlePullLatest()}
-          >
-            {pullingLatest() ? "Pulling updates…" : "Pull updates and continue"}
-          </Button>
-        </div>
-      </Dialog>
+            <div class="flex items-start justify-between gap-2">
+              <div class="flex items-center gap-2 text-sm font-medium text-text">
+                <Show when={pullingLatest()}>
+                  <SpinnerIcon size={14} class="shrink-0 animate-spin text-accent" />
+                </Show>
+                <span>
+                  {pullingLatest() ? "Pulling updates in background…" : "PR diff updated"}
+                </span>
+              </div>
+              <IconButton
+                label="Dismiss pull updates prompt"
+                onClick={() => setDismissedPullKey(update().key)}
+              >
+                ×
+              </IconButton>
+            </div>
+            <p class="mt-1.5 text-xs text-text-muted">
+              <Show
+                when={!pullingLatest()}
+                fallback={
+                  <>
+                    Updating this review session to{" "}
+                    <code class="font-mono text-text">{update().latestHead.slice(0, 7)}</code>. You
+                    can keep reviewing the diff while this runs.
+                  </>
+                }
+              >
+                Session is on{" "}
+                <code class="font-mono text-text">{update().sessionHead.slice(0, 7)}</code>, PR is
+                at <code class="font-mono text-text">{update().latestHead.slice(0, 7)}</code>. Pull
+                updates in the background so the assistant and review order match the new diff.
+              </Show>
+            </p>
+            <Show when={pullError() && !pullingLatest()}>
+              <p role="alert" class="mt-2 text-xs text-warning">
+                {pullError()}
+              </p>
+            </Show>
+            <div class="mt-3 flex justify-end gap-2">
+              <Button size="sm" variant="ghost" onClick={() => setDismissedPullKey(update().key)}>
+                {pullingLatest() ? "Hide" : "Not now"}
+              </Button>
+              <Show when={!pullingLatest()}>
+                <Button
+                  size="sm"
+                  variant="primary"
+                  disabled={reviewActionsDisabled()}
+                  onClick={() => void handlePullLatest()}
+                >
+                  {pullError() ? "Retry pull" : "Pull updates and continue"}
+                </Button>
+              </Show>
+            </div>
+          </div>
+        )}
+      </Show>
     </>
   );
 }
