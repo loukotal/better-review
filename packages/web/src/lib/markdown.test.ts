@@ -202,3 +202,39 @@ test("escapes inline tags that carry attributes", () => {
   assert.match(html, /&lt;sub onclick="alert\(1\)"&gt;/);
   assert.match(html, /&lt;sup style="color:red"&gt;/);
 });
+
+test("renders pasted GitHub HTML img tags safely through the asset proxy", () => {
+  const assetId = "12345678-1234-1234-1234-123456789abc";
+  const html = parseMarkdown(
+    `<img width="619" height="372" alt="image" src="https://github.com/user-attachments/assets/${assetId}" />`,
+  );
+
+  assert.match(
+    html,
+    new RegExp(`<img src="/api/github-asset/${assetId}" alt="image" width="619" height="372"`),
+  );
+  assert.doesNotMatch(html, /&lt;img/);
+});
+
+test("renders consecutive pasted HTML img tags in one block", () => {
+  const id1 = "12345678-1234-1234-1234-123456789abc";
+  const id2 = "12345678-1234-1234-1234-123456789abd";
+  const html = parseMarkdown(
+    `<img width="619" height="372" alt="before" src="https://github.com/user-attachments/assets/${id1}" />\n<img width="400" height="200" alt="after" src="https://github.com/user-attachments/assets/${id2}" />`,
+  );
+
+  assert.match(html, new RegExp(`/api/github-asset/${id1}`));
+  assert.match(html, new RegExp(`/api/github-asset/${id2}`));
+});
+
+test("escapes HTML img tags with disallowed attributes or unsafe urls", () => {
+  const withEvent = parseMarkdown(
+    '<img src="https://example.com/a.png" onerror="alert(1)" width="100" />',
+  );
+  const withJsUrl = parseMarkdown('<img src="javascript:alert(1)" alt="x" />');
+
+  assert.doesNotMatch(withEvent, /<img\b/i);
+  assert.match(withEvent, /&lt;img src="https:\/\/example\.com\/a\.png" onerror="alert\(1\)"/);
+  assert.doesNotMatch(withJsUrl, /<img\b/i);
+  assert.match(withJsUrl, /&lt;img src="javascript:alert\(1\)"/);
+});

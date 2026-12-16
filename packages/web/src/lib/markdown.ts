@@ -21,6 +21,10 @@ const BADGE_IMAGE_URL = /^https?:\/\/(?:img\.shields\.io|badgen\.net|badge\.fury
 const SAFE_INLINE_HTML_TAG = /^<\/?(?:sub|sup|small|del|s|ins|u)>$/i;
 const SAFE_BR_TAG = /^<br\s*\/?>$/i;
 const HTML_COMMENT = /^<!--(?:(?!-->)[\s\S])*-->$/;
+const SAFE_IMG_TAG = /^<img\s+([^>]+?)\s*\/?>$/i;
+const SAFE_IMG_ATTRS = new Set(["src", "alt", "title", "width", "height"]);
+const HTML_ATTR_PATTERN =
+  /\s*([a-zA-Z][a-zA-Z0-9-]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/y;
 
 // Convert GitHub asset URL to use our proxy (to bypass CORS/ORB)
 function proxyGitHubAssetUrl(url: string): string {
@@ -159,15 +163,20 @@ export function renderSemanticTextCodeBlock(text: string, lang: string | undefin
   return `<pre class="${blockClass}"><code class="markdown-code-block${getLanguageClass(lang)}">${renderTextFlow(text)}</code></pre>`;
 }
 
-function renderSafeImage({ href, title, text }: Tokens.Image): string {
+function renderSafeImageTag(
+  href: string,
+  options: { alt?: string; title?: string | null; width?: string; height?: string } = {},
+): string {
   const safeHref = getSafeUrl(href);
   if (!safeHref) {
-    return `<span>${escapeHtmlText(text || href)}</span>`;
+    return `<span>${escapeHtmlText(options.alt || href)}</span>`;
   }
 
-  const titleAttr = title ? ` title="${escapeHtmlAttribute(title)}"` : "";
+  const titleAttr = options.title ? ` title="${escapeHtmlAttribute(options.title)}"` : "";
+  const widthAttr = options.width ? ` width="${escapeHtmlAttribute(options.width)}"` : "";
+  const heightAttr = options.height ? ` height="${escapeHtmlAttribute(options.height)}"` : "";
   const baseClasses = "max-w-full h-auto rounded border border-border my-2";
-  const escapedText = escapeHtmlAttribute(text || "image");
+  const escapedText = escapeHtmlAttribute(options.alt || "image");
 
   // Use proxy for GitHub assets to bypass CORS/ORB
   const srcUrl = proxyGitHubAssetUrl(safeHref);
@@ -175,19 +184,47 @@ function renderSafeImage({ href, title, text }: Tokens.Image): string {
 
   // Check if this is actually a video
   if (VIDEO_EXTENSIONS.test(safeHref)) {
-    return `<video src="${escapedSrcUrl}" controls class="${baseClasses} max-h-[400px]"${titleAttr}><a href="${escapedSrcUrl}" target="_blank" rel="noopener noreferrer">${escapeHtmlText(text || "View video")}</a></video>`;
-  }
-
-  // Unknown GitHub assets are rendered as links until we know the media type safely.
-  if (GITHUB_ASSET_URL.test(safeHref) && !IMAGE_EXTENSIONS.test(safeHref)) {
-    return `<a href="${escapedSrcUrl}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-2 px-3 py-2 text-sm text-accent hover:underline bg-bg-elevated border border-border rounded my-2">View attachment</a>`;
+    return `<video src="${escapedSrcUrl}" controls class="${baseClasses} max-h-[400px]"${titleAttr}><a href="${escapedSrcUrl}" target="_blank" rel="noopener noreferrer">${escapeHtmlText(options.alt || "View video")}</a></video>`;
   }
 
   if (BADGE_IMAGE_URL.test(safeHref)) {
-    return `<img src="${escapedSrcUrl}" alt="${escapedText}"${titleAttr} class="markdown-badge inline-block align-middle max-h-5 rounded-xs" loading="lazy" />`;
+    return `<img src="${escapedSrcUrl}" alt="${escapedText}"${titleAttr}${widthAttr}${heightAttr} class="markdown-badge inline-block align-middle max-h-5 rounded-xs" loading="lazy" />`;
   }
 
-  return `<img src="${escapedSrcUrl}" alt="${escapedText}"${titleAttr} class="${baseClasses}" loading="lazy" />`;
+  return `<img src="${escapedSrcUrl}" alt="${escapedText}"${titleAttr}${widthAttr}${heightAttr} class="${baseClasses}" loading="lazy" />`;
+}
+
+function renderSafeImage({ href, title, text }: Tokens.Image): string {
+  return renderSafeImageTag(href, { alt: text, title });
+}
+
+function renderSafeHtmlImgTag(tag: string): string | null {
+  const match = SAFE_IMG_TAG.exec(tag);
+  if (!match) return null;
+
+  const attrSource = match[1]!;
+  const attrs: Record<string, string> = {};
+  HTML_ATTR_PATTERN.lastIndex = 0;
+
+  while (HTML_ATTR_PATTERN.lastIndex < attrSource.length) {
+    const attrMatch = HTML_ATTR_PATTERN.exec(attrSource);
+    if (!attrMatch) return null;
+    const name = attrMatch[1]!.toLowerCase();
+    if (!SAFE_IMG_ATTRS.has(name) || name in attrs) return null;
+    attrs[name] = decodeHtmlEntities(attrMatch[2] ?? attrMatch[3] ?? attrMatch[4] ?? "");
+  }
+
+  const src = attrs.src?.trim();
+  if (!src || !/^https?:\/\//i.test(src) || !getSafeUrl(src)) return null;
+  if (attrs.width !== undefined && !/^\d+$/.test(attrs.width)) return null;
+  if (attrs.height !== undefined && !/^\d+$/.test(attrs.height)) return null;
+
+  return renderSafeImageTag(src, {
+    alt: attrs.alt,
+    title: attrs.title,
+    width: attrs.width,
+    height: attrs.height,
+  });
 }
 
 // `text` is the raw markdown source of the link label, so never interpolate it.
@@ -205,12 +242,24 @@ function renderSafeLink(this: Renderer, { href, title, text, tokens }: Tokens.Li
   return `<a href="${escapedHref}"${titleAttr}${targetAttrs}>${label}</a>`;
 }
 
-function renderSafeHtml(token: Tokens.HTML | Tokens.Tag): string {
-  const trimmed = token.text.trim();
+function renderSafeHtmlToken(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return raw;
   if (HTML_COMMENT.test(trimmed)) return "";
   if (SAFE_BR_TAG.test(trimmed)) return "<br />";
   if (SAFE_INLINE_HTML_TAG.test(trimmed)) return trimmed.toLowerCase();
-  return escapeHtmlText(token.text);
+  const safeImg = renderSafeHtmlImgTag(trimmed);
+  if (safeImg) return safeImg;
+  return escapeHtmlText(raw);
+}
+
+function renderSafeHtml(token: Tokens.HTML | Tokens.Tag): string {
+  if (HTML_COMMENT.test(token.text.trim())) return "";
+  if (!token.text.includes("\n")) return renderSafeHtmlToken(token.text);
+  return token.text
+    .split("\n")
+    .map((line) => renderSafeHtmlToken(line))
+    .join("\n");
 }
 
 // marked marks text that follows an inline <pre>/<code>/<kbd>/<script> tag as
