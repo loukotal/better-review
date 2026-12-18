@@ -269,6 +269,10 @@ const PrListPage: Component = () => {
     return result;
   });
 
+  const anyReadyAction = createMemo(() =>
+    filteredPrs().some((pr) => pr.isAuthor && pr.isDraft && pendingFor(pr.url).length === 0),
+  );
+
   const reviewStatuses = useQuery(() => ({
     queryKey: ["automatic-review-statuses", filteredPrs().map((pr) => pr.url)],
     queryFn: () =>
@@ -600,20 +604,33 @@ const PrListPage: Component = () => {
                     >
                       <InfoIcon size={14} />
                     </A>
-                    <Show when={pr.isAuthor && pr.isDraft && pendingFor(pr.url).length === 0}>
-                      <Button
-                        type="button"
-                        variant="secondary"
-                        size="sm"
-                        class="shrink-0"
-                        disabled={readyRequest(pr.url)?.busy}
-                        aria-busy={readyRequest(pr.url)?.busy}
-                        aria-label={`Mark PR ${pr.number} ready for review`}
-                        title="Mark this draft ready for review on GitHub"
-                        onClick={() => void markReadyForReview(pr.url)}
+                    <Show when={anyReadyAction()}>
+                      <div
+                        class="shrink-0 sm:w-28"
+                        classList={{
+                          "hidden sm:block": !(
+                            pr.isAuthor &&
+                            pr.isDraft &&
+                            pendingFor(pr.url).length === 0
+                          ),
+                        }}
                       >
-                        Ready for review
-                      </Button>
+                        <Show when={pr.isAuthor && pr.isDraft && pendingFor(pr.url).length === 0}>
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            size="sm"
+                            fullWidth
+                            disabled={readyRequest(pr.url)?.busy}
+                            aria-busy={readyRequest(pr.url)?.busy}
+                            aria-label={`Mark PR ${pr.number} ready for review`}
+                            title="Mark this draft ready for review on GitHub"
+                            onClick={() => void markReadyForReview(pr.url)}
+                          >
+                            Ready for review
+                          </Button>
+                        </Show>
+                      </div>
                     </Show>
                     <div class="ml-auto w-32 shrink-0 whitespace-nowrap text-right sm:ml-0">
                       <Show

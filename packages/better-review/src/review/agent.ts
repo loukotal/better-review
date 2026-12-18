@@ -22,7 +22,7 @@ export function reviewInstructions(session: PrReviewSession): string {
     "Earlier conversation entries can describe older revisions. Re-read current code and revalidate earlier findings. History can be force-pushed; do not assume ancestry.",
     `Earlier heads: ${(session.revisionHistory ?? []).map((revision) => revision.commitSha ?? revision.headSha).join(", ") || "none"}.`,
     `Changed files:\n${session.files.join("\n")}`,
-    'Use <<ANNOTATION file="path/to/file" line="123" severity="warning">>message<</ANNOTATION>> for actionable findings.',
+    'Use <<ANNOTATION file="path/to/file" line="123" severity="warning">>message<</ANNOTATION>> for actionable findings. Write annotation messages in plain, simple language: explain what goes wrong, why it matters, and include a short concrete example (such as an input or scenario) when applicable. Do not include a fix. Keep code, identifiers, and file paths exact.',
     'Use <<REVIEW_ORDER>>["path/to/file"]<</REVIEW_ORDER>> for suggested reading order.',
     "Separate resolved, outstanding and new findings when continuing after a revision update. Keep file and line references tied to the currently reviewed revision.",
   ].join("\n\n");

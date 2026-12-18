@@ -5,6 +5,7 @@ import { Effect } from "effect";
 import { z } from "zod";
 
 import {
+  ADVERSARIAL_REVIEW_PROMPT,
   buildReviewPrompt,
   normalizeSourcePath,
   STRUCTURED_REVIEW_PROMPT,
@@ -526,6 +527,7 @@ export const prReviewRouter = router({
       z.object({
         prUrl: z.string(),
         simplifiedEnglish: z.boolean().default(false),
+        adversarial: z.boolean().default(false),
         rerun: z.boolean().default(false),
         model: reviewModelIntentSchema.optional(),
       }),
@@ -570,7 +572,10 @@ export const prReviewRouter = router({
               state === "failed"
                 ? randomUUID()
                 : (session.automaticReview?.idempotencyKey ?? randomUUID());
-            const prompt = buildReviewPrompt(STRUCTURED_REVIEW_PROMPT, input.simplifiedEnglish);
+            const prompt = buildReviewPrompt(
+              input.adversarial ? ADVERSARIAL_REVIEW_PROMPT : STRUCTURED_REVIEW_PROMPT,
+              input.simplifiedEnglish,
+            );
             const save = (submissionId?: string) =>
               runEffect(
                 Effect.gen(function* () {

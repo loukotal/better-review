@@ -14,6 +14,10 @@ export interface CliOptions {
   apiToken?: string;
   openBrowser: boolean;
   printUrlOnly: boolean;
+  adversarial: boolean;
+  rerun: boolean;
+  wait: boolean;
+  simplifiedEnglish: boolean;
   timeoutMs: number;
   pollMs: number;
 }
@@ -25,6 +29,7 @@ Usage:
   better-review plan [options]
   better-review last [options]
   better-review review [options]
+  better-review pr-review <pr-url> [options]
   better-review open-session <session-id> [options]
 
 Options:
@@ -42,6 +47,10 @@ Options:
   --open                 Open the browser after creating the session
   --no-open              Do not open the browser
   --print-url            Print the review URL and exit immediately
+  --adversarial          Run adversarial review (for pr-review)
+  --rerun                Start a fresh review session instead of reusing (for pr-review)
+  --wait                 Wait for pr-review completion and print JSON result
+  --ste100               Use ASD-STE100 Simplified Technical English (for pr-review)
   --timeout-ms <ms>      Wait timeout (default: 3600000)
   --poll-ms <ms>         Poll interval (default: 1000)
   --help                 Show this help
@@ -69,6 +78,10 @@ export function parseArgs(argv: string[]): {
     apiToken: process.env.BETTER_REVIEW_API_TOKEN ?? readDevApiToken(),
     openBrowser: true,
     printUrlOnly: false,
+    adversarial: false,
+    rerun: false,
+    wait: false,
+    simplifiedEnglish: false,
     timeoutMs: 60 * 60 * 1000,
     pollMs: 1000,
   };
@@ -148,6 +161,18 @@ export function parseArgs(argv: string[]): {
         break;
       case "--print-url":
         options.printUrlOnly = true;
+        break;
+      case "--adversarial":
+        options.adversarial = true;
+        break;
+      case "--rerun":
+        options.rerun = true;
+        break;
+      case "--wait":
+        options.wait = true;
+        break;
+      case "--ste100":
+        options.simplifiedEnglish = true;
         break;
       case "--timeout-ms":
         options.timeoutMs = Number.parseInt(next ?? "", 10);

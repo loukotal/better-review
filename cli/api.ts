@@ -2,7 +2,12 @@ import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import type { ReviewSession, ReviewSessionResult } from "@better-review/shared";
+import type {
+  AutomaticReviewStatus,
+  ReviewSession,
+  ReviewSessionResult,
+  ReviewSnapshot,
+} from "@better-review/shared";
 
 import { sleep } from "./io";
 
@@ -81,6 +86,80 @@ export function readDevApiToken(): string | undefined {
 
 export function buildSessionUrl(webUrl: string, sessionId: string): string {
   return `${normalizeBaseUrl(webUrl)}/agent-review/${encodeURIComponent(sessionId)}`;
+}
+
+export function buildPrReviewUrl(webUrl: string, prUrl: string, sessionId?: string): string {
+  const params = new URLSearchParams({ prUrl, tab: "changes" });
+  if (sessionId) params.set("sessionId", sessionId);
+  return `${normalizeBaseUrl(webUrl)}/review?${params.toString()}`;
+}
+
+export async function startPrReview(
+  apiUrl: string,
+  apiToken: string | undefined,
+  input: {
+    prUrl: string;
+    adversarial?: boolean;
+    rerun?: boolean;
+    simplifiedEnglish?: boolean;
+  },
+): Promise<AutomaticReviewStatus> {
+  const response = await fetch(`${apiUrl}/api/trpc/prReview.startAutomatic`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      ...getApiAuthHeaders(apiToken),
+    },
+    body: JSON.stringify({ json: input }),
+  });
+
+  if (!response.ok) {
+    throw new Error(`Failed to start PR review: ${await response.text()}`);
+  }
+
+  const payload = (await response.json()) as {
+    result?: { data?: { json?: AutomaticReviewStatus } };
+  };
+  const status = payload.result?.data?.json;
+  if (!status) {
+    throw new Error("Unexpected response from prReview.startAutomatic");
+  }
+  return status;
+}
+
+export async function getPrReviewSnapshot(
+  apiUrl: string,
+  apiToken: string | undefined,
+  sessionId: string,
+): Promise<ReviewSnapshot> {
+  const response = await fetch(`${apiUrl}/api/review/sessions/${encodeURIComponent(sessionId)}`, {
+    headers: {
+      Connection: "close",
+      ...getApiAuthHeaders(apiToken),
+    },
+  });
+  if (!response.ok) {
+    throw new Error(`Failed to fetch PR review snapshot: ${await response.text()}`);
+  }
+  return (await response.json()) as ReviewSnapshot;
+}
+
+export async function waitForPrReview(
+  apiUrl: string,
+  apiToken: string | undefined,
+  sessionId: string,
+  timeoutMs: number,
+  pollMs: number,
+): Promise<ReviewSnapshot> {
+  const startedAt = Date.now();
+  while (Date.now() - startedAt <= timeoutMs) {
+    const snapshot = await getPrReviewSnapshot(apiUrl, apiToken, sessionId);
+    if (!snapshot.running && snapshot.messages.some((message) => message.role === "assistant")) {
+      return snapshot;
+    }
+    await sleep(pollMs);
+  }
+  throw new Error(`Timed out waiting for PR review after ${timeoutMs}ms`);
 }
 
 export async function waitForResult(

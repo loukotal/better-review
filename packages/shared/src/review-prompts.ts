@@ -1,5 +1,5 @@
 export const STRUCTURED_REVIEW_PROMPT =
-  "Please analyze this PR and provide a structured review with file order and annotations.";
+  "Please analyze this PR and provide a structured review with file order and annotations. Write annotation messages in plain, simple language, with a short concrete example when applicable. Do not include a fix in annotations.";
 
 export const ORDER_FILES_PROMPT = `Order the changed files for reading in the current review scope only.
 
@@ -62,7 +62,7 @@ Output format:
 ### Summary
 [2-3 sentences: overall risk profile and the single most important thing to fix.]
 
-Use concrete file and line references. Use the app's annotation tokens for actionable findings when appropriate.`;
+Use concrete file and line references. Use the app's annotation tokens for actionable findings when appropriate. Write annotation messages in plain, simple language: state what goes wrong, why it matters, and include a short concrete example when applicable. Do not include a fix in annotations.`;
 
 export const STE100_REVIEW_INSTRUCTION =
   "Language requirement: Use ASD-STE100 Simplified Technical English for all prose in this review, including summaries and annotation messages. Keep code, identifiers, file paths, and source quotations unchanged.";

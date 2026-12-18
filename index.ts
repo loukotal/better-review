@@ -10,7 +10,15 @@ import {
   type ReviewSessionResult,
 } from "@better-review/shared";
 
-import { buildSessionUrl, createSession, ensureApiAvailable, waitForResult } from "./cli/api";
+import {
+  buildPrReviewUrl,
+  buildSessionUrl,
+  createSession,
+  ensureApiAvailable,
+  startPrReview,
+  waitForPrReview,
+  waitForResult,
+} from "./cli/api";
 import { parseArgs, printUsage, type CliOptions } from "./cli/args";
 import { buildDiffVariants, runGit, tryGitRepoRoot } from "./cli/git";
 import { openUrl, readInput } from "./cli/io";
@@ -136,6 +144,94 @@ async function handleCreateCommand(mode: ReviewMode, options: CliOptions): Promi
   console.log(JSON.stringify(toCliOutput(session, result), null, 2));
 }
 
+interface ParsedPrAnnotation {
+  file: string;
+  line: number;
+  severity: string;
+  message: string;
+}
+
+function parsePrAnnotations(text: string): ParsedPrAnnotation[] {
+  const results: ParsedPrAnnotation[] = [];
+  const pattern =
+    /<<ANNOTATION\s+file="([^"]+)"\s+line="(\d+)"\s+severity="([^"]+)">>([\s\S]*?)<<?\/ANNOTATION>>?/g;
+  for (const match of text.matchAll(pattern)) {
+    const file = match[1]?.trim();
+    const line = Number.parseInt(match[2] ?? "", 10);
+    const severity = match[3]?.trim() ?? "warning";
+    const message = match[4]?.trim() ?? "";
+    if (file && Number.isFinite(line) && message) {
+      results.push({ file, line, severity, message });
+    }
+  }
+  return results;
+}
+
+async function handlePrReviewCommand(prUrl: string, options: CliOptions): Promise<void> {
+  await ensureApiAvailable(options.apiUrl);
+
+  const status = await startPrReview(options.apiUrl, options.apiToken, {
+    prUrl,
+    adversarial: options.adversarial,
+    rerun: options.rerun,
+    simplifiedEnglish: options.simplifiedEnglish,
+  });
+
+  const reviewUrl = buildPrReviewUrl(options.webUrl, prUrl, status.sessionId);
+
+  if (options.printUrlOnly) {
+    console.log(reviewUrl);
+    return;
+  }
+
+  console.error(`PR review state: ${status.state}`);
+  if (status.sessionId) console.error(`Session: ${status.sessionId}`);
+  console.error(`Open review: ${reviewUrl}`);
+
+  if (options.openBrowser) {
+    await openUrl(reviewUrl).catch((error) => {
+      console.error(error instanceof Error ? error.message : String(error));
+    });
+  }
+
+  if (!options.wait || !status.sessionId) {
+    console.log(JSON.stringify({ prUrl, reviewUrl, ...status }, null, 2));
+    return;
+  }
+
+  const snapshot = await waitForPrReview(
+    options.apiUrl,
+    options.apiToken,
+    status.sessionId,
+    options.timeoutMs,
+    options.pollMs,
+  );
+  const assistantText = snapshot.messages
+    .filter((message) => message.role === "assistant")
+    .flatMap((message) =>
+      message.parts.flatMap((part) => (part.type === "text" ? [part.text] : [])),
+    )
+    .join("\n\n")
+    .trim();
+  const annotations = parsePrAnnotations(assistantText);
+
+  console.log(
+    JSON.stringify(
+      {
+        prUrl,
+        reviewUrl,
+        sessionId: status.sessionId,
+        headSha: status.headSha ?? snapshot.revision,
+        state: "completed",
+        annotations,
+        summary: assistantText,
+      },
+      null,
+      2,
+    ),
+  );
+}
+
 async function handleOpenSession(sessionId: string, options: CliOptions): Promise<void> {
   const sessionUrl = buildSessionUrl(options.webUrl, sessionId);
   console.log(sessionUrl);
@@ -167,6 +263,15 @@ async function main(): Promise<void> {
 
   if (command === "review") {
     await handleCreateCommand("diff", options);
+    return;
+  }
+
+  if (command === "pr-review") {
+    const prUrl = positionals[0];
+    if (!prUrl) {
+      throw new Error("Missing PR URL for pr-review");
+    }
+    await handlePrReviewCommand(prUrl, options);
     return;
   }
 

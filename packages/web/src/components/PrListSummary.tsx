@@ -90,7 +90,7 @@ export function PrListSummary(props: { pr: SearchedPr; layout: PrListLayout }) {
         >
           @{props.pr.author.login}
         </span>
-        <ChangeCounts pr={props.pr} class="w-20 justify-end" />
+        <ChangeCounts pr={props.pr} class="w-24 justify-end" />
         <span class="hidden w-16 shrink-0 text-right text-xs text-text-faint lg:block">
           {formatRelativeTime(props.pr.createdAt)}
         </span>
